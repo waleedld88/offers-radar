@@ -1,0 +1,73 @@
+name: pull now
+
+# Started by the dashboard's "دوّر الحين" button through the Vercel function dashboard/api/pull.js
+# (owner only). The step names are what the dashboard shows while it runs.
+on:
+  workflow_dispatch:
+    inputs:
+      choice:
+        description: 'JSON: {"city","food","restaurant","lat","lon","radius_km"}'
+        required: false
+        default: "{}"
+
+concurrency:
+  group: radar-pull
+  cancel-in-progress: false
+
+env:
+  SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+  SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+  GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+  GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
+  SEARCH_PROVIDER: ${{ vars.SEARCH_PROVIDER }}
+  SEARCH_API_KEY: ${{ secrets.SEARCH_API_KEY }}
+  TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+  TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+  SHARE_CHAT_ID: ${{ secrets.SHARE_CHAT_ID }}
+  APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
+  VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
+  VAPID_PUBLIC_KEY: ${{ secrets.VAPID_PUBLIC_KEY }}
+  VAPID_SUBJECT: ${{ secrets.VAPID_SUBJECT }}
+  TG_API_ID: ${{ secrets.TG_API_ID }}
+  TG_API_HASH: ${{ secrets.TG_API_HASH }}
+  TG_SESSION: ${{ secrets.TG_SESSION }}
+  DASHBOARD_URL: ${{ vars.DASHBOARD_URL }}
+
+jobs:
+  pull:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - name: تجهيز
+        run: pip install -r requirements.txt && python -m playwright install --with-deps chromium
+      - name: المطاعم القريبة منك
+        env:
+          CHOICE: ${{ inputs.choice }}
+        run: python -m pipeline.pull prepare "$CHOICE"
+      - name: الأخبار
+        continue-on-error: true
+        run: python -m pipeline.run collect rss
+      - name: قنوات تيليقرام
+        continue-on-error: true
+        run: python -m pipeline.run collect telegram_web
+      - name: مواقع الكوبونات
+        continue-on-error: true
+        run: python -m pipeline.run collect coupons
+      - name: البحث
+        continue-on-error: true
+        run: python -m pipeline.run collect search
+      - name: مواقع المطاعم
+        continue-on-error: true
+        run: python -m pipeline.run collect chain_sites
+      - name: تيك توك وانستقرام وإكس
+        continue-on-error: true
+        run: python -m pipeline.run collect apify
+      - name: قراءة العروض بالذكاء الاصطناعي
+        continue-on-error: true
+        run: python -m pipeline.run process
+      - name: خلص
+        if: always()
+        run: python -m pipeline.pull finish "$RADAR_STARTED"

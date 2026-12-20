@@ -1,0 +1,14 @@
+.env
+*.session
+__pycache__/
+.venv/
+dashboard/config.js
+.vercel/
+
+# local only
+_backup_ui_*/
+.claude/
+.pytest_cache/
+*.session
+*.jpg
+*.png.tmp

@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>رادار العروض</title>
+  <meta name="theme-color" content="#efe7d8" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#11111d" media="(prefers-color-scheme: dark)">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;700&family=Lalezar&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- One authored line-icon set: 1.8px strokes, round caps -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 3.6l2.6 5.2 5.8.9-4.2 4.1 1 5.7-5.2-2.7-5.2 2.7 1-5.7-4.2-4.1 5.8-.9z"/></symbol>
+    <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15z"/><path d="M10 21h4"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21s-6.5-5.8-6.5-11a6.5 6.5 0 0 1 13 0c0 5.2-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/></symbol>
+    <symbol id="i-chev" viewBox="0 0 24 24"><path d="m6 9.5 6 6 6-6"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
+    <symbol id="i-camera" viewBox="0 0 24 24"><path d="M4 8.5A1.5 1.5 0 0 1 5.5 7h2l1.5-2h6l1.5 2h2A1.5 1.5 0 0 1 20 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5z"/><circle cx="12" cy="13" r="3.5"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.5 4.5v4h-4"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11" height="11" rx="2"/><path d="M15.5 8.5V6.5a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v7a2 2 0 0 0 2 2h2"/></symbol>
+    <symbol id="i-phone" viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2.5"/><path d="M11 17.5h2"/></symbol>
+    <symbol id="i-card" viewBox="0 0 24 24"><rect x="3" y="5.5" width="18" height="13" rx="2.5"/><path d="M3 10h18M7 14.5h4"/></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.8"/><path d="M5 20a7 7 0 0 1 14 0"/></symbol>
+    <symbol id="i-bag" viewBox="0 0 24 24"><path d="M5.5 8.5h13l-1 11.5h-11z"/><path d="M9 8.5V7a3 3 0 0 1 6 0v1.5"/></symbol>
+    <symbol id="i-gift" viewBox="0 0 24 24"><rect x="4" y="8.5" width="16" height="4" rx="1"/><path d="M5.5 12.5V20h13v-7.5M12 8.5V20M12 8.5C10.5 5.5 7.5 5 7.5 7c0 1.3 2 1.5 4.5 1.5zm0 0c1.5-3 4.5-3.5 4.5-1.5 0 1.3-2 1.5-4.5 1.5z"/></symbol>
+    <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4 3 19.5h18z"/><path d="M12 10v4M12 16.8v.2"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+    <symbol id="i-receipt" viewBox="0 0 24 24"><path d="M6 3.5h12v17l-2-1.4-2 1.4-2-1.4-2 1.4-2-1.4-2 1.4z"/><path d="M9 8.5h6M9 12h6M9 15.5h3"/></symbol>
+  </svg>
+
+  <header class="top">
+    <div class="brand">
+      <svg class="logo" viewBox="0 0 40 40" aria-hidden="true">
+        <rect width="40" height="40" rx="11" fill="#14142b"/>
+        <circle cx="20" cy="20" r="11.5" fill="none" stroke="#e0612b" stroke-width="2.2"/>
+        <circle cx="20" cy="20" r="6" fill="none" stroke="#d3f35b" stroke-width="2.2" opacity=".7"/>
+        <path d="M20 20 28.3 11.7" stroke="#d3f35b" stroke-width="2.6" stroke-linecap="round"/>
+        <circle cx="20" cy="20" r="2.6" fill="#d3f35b"/>
+      </svg>
+      <div>
+        <h1>رادار العروض</h1>
+        <p class="sub" id="subtitle">الرياض وتبوك</p>
+      </div>
+    </div>
+    <div class="top-actions">
+      <button class="icon-btn" id="btnFavs" aria-label="مطاعمي المفضلة" title="مطاعمي المفضلة"><svg class="i" aria-hidden="true"><use href="#i-star"/></svg></button>
+      <button class="icon-btn" id="btnBell" aria-label="التنبيهات" title="التنبيهات"><svg class="i" aria-hidden="true"><use href="#i-bell"/></svg><span class="badge" id="bellCount" hidden>0</span></button>
+      <button class="icon-btn" id="btnMenu" aria-label="الإعدادات" title="الإعدادات"><svg class="i" aria-hidden="true"><use href="#i-sliders"/></svg></button>
+    </div>
+  </header>
+
+  <section class="controls" aria-label="الميزانية والفلتر">
+    <div class="budget">
+      <div class="budget-head">
+        <div>
+          <div class="budget-title">
+            <label for="budget">كم تبي تدفع؟</label>
+            <button type="button" class="budget-reset" id="budgetClear" hidden>عرض الكل</button>
+          </div>
+          <p class="hint" id="budgetHint">كل العروض ظاهرة — حرّك الشريط أو اكتب مبلغ إذا تبي تحدد ميزانية</p>
+        </div>
+        <div class="budget-val"><input type="number" id="budget" min="1" max="1000" inputmode="numeric" placeholder="الكل"><span id="budgetUnit" hidden>ريال</span></div>
+      </div>
+      <input type="range" id="budgetRange" min="0" max="150" step="5" value="0" aria-label="الميزانية بالريال">
+    </div>
+
+    <div class="search">
+      <svg class="i" aria-hidden="true"><use href="#i-search"/></svg>
+      <input type="search" id="query" placeholder="وش تشتهي؟ بيتزا، برقر، قهوة…" autocomplete="off" aria-label="فلتر الأكل">
+    </div>
+    <div class="chips" id="chips" role="group" aria-label="أنواع الأكل"></div>
+
+    <div class="toggles">
+      <div class="seg" role="group" aria-label="المدينة">
+        <button data-city="" class="on">الكل</button>
+        <button data-city="riyadh">الرياض</button>
+        <button data-city="tabuk">تبوك</button>
+      </div>
+      <button class="pill" id="btnNear" aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-pin"/></svg><span>قريب مني</span></button>
+      <button class="pill" id="btnOnlyFav" aria-pressed="false"><svg class="i" aria-hidden="true"><use href="#i-star"/></svg><span>مفضلتي</span></button>
+    </div>
+  </section>
+
+  <main>
+    <div class="list-head"><h2 id="countTitle">العروض</h2>
+      <div class="list-tools"><span class="muted" id="updated"></span>
+        <button class="refresh" id="shotBtn" hidden aria-label="صوّر عرض من تطبيق"><svg class="i" aria-hidden="true"><use href="#i-camera"/></svg><span>صوّر عرض</span></button>
+        <button class="refresh" id="refreshBtn" hidden><svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg><span>دوّر الحين</span></button></div></div>
+    <p class="refresh-status" id="refreshStatus" role="status" hidden></p>
+    <div class="seek" id="seekBar" hidden>
+      <span>ما لقيت اللي تبيه؟ أدوّر على «<b id="seekWhat"></b>» في كل مكان وأتابعه دايم</span>
+      <button class="refresh" id="seekGo"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg><span>دوّر عليه</span></button>
+    </div>
+    <div id="offers" class="offers" aria-live="polite"></div>
+
+    <details class="drawer" id="unclearBox">
+      <summary><span>السعر غير واضح <span class="muted" id="unclearCount"></span></span><svg class="i chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
+      <p class="hint">عروض مثل "اشتر واحد واحصل على الثاني" ما نقدر نحسب سعرها بالضبط. شيّك عليها بنفسك.</p>
+      <div id="unclear" class="offers"></div>
+    </details>
+
+    <details class="drawer" id="statusBox">
+      <summary><span>حالة الأداة</span><svg class="i chev" aria-hidden="true"><use href="#i-chev"/></svg></summary>
+      <div id="status"></div>
+    </details>
+  </main>
+
+  <!-- Notifications panel -->
+  <dialog id="bellPanel" class="sheet" aria-labelledby="bellTitle">
+    <div class="sheet-head">
+      <h2 id="bellTitle">التنبيهات</h2>
+      <div class="sheet-actions"><button class="link" id="markRead">تحديد الكل كمقروء</button><button class="icon-btn" data-close aria-label="إغلاق"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button></div>
+    </div>
+    <div id="pushBox" class="push-box"></div>
+    <div id="notifs"></div>
+  </dialog>
+
+  <!-- Favorites picker -->
+  <dialog id="favPanel" class="sheet" aria-labelledby="favTitle">
+    <div class="sheet-head">
+      <h2 id="favTitle">مطاعمي المفضلة</h2>
+      <button class="icon-btn" data-close aria-label="إغلاق"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
+    </div>
+    <p class="hint">أي عرض من مطاعمك المفضلة يوصلك تنبيه فوري، مهما كان سعره.</p>
+    <div class="search"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg><input type="search" id="favSearch" placeholder="ابحث عن مطعم…" autocomplete="off" aria-label="ابحث عن مطعم"></div>
+    <div id="favList" class="fav-list"></div>
+  </dialog>
+
+  <!-- Settings / login -->
+  <dialog id="menuPanel" class="sheet" aria-labelledby="menuTitle">
+    <div class="sheet-head">
+      <h2 id="menuTitle">الإعدادات</h2>
+      <button class="icon-btn" data-close aria-label="إغلاق"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
+    </div>
+    <div id="menuBody"></div>
+  </dialog>
+
+  <!-- Pull offers now: what and where -->
+  <dialog id="shotPanel" class="sheet" aria-labelledby="shotTitle">
+    <div class="sheet-head">
+      <h2 id="shotTitle">شفت عرض داخل تطبيق؟</h2>
+      <button class="icon-btn" data-close aria-label="إغلاق"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
+    </div>
+    <p class="hint">خذ صورة شاشة للعرض (جاهز، هنقرستيشن، تطبيق المطعم…) وارفعها هنا. أقرأها وأضيف العرض: المطعم، السعر، الكود، ومتى ينتهي.</p>
+    <label class="shot-drop" for="shotFile">
+      <img id="shotPreview" alt="" hidden>
+      <span id="shotPick"><svg class="i" aria-hidden="true"><use href="#i-camera"/></svg>اختر الصورة</span>
+      <input type="file" id="shotFile" accept="image/*">
+    </label>
+    <label class="field-label" for="shotNote">ملاحظة <small>(اختياري)</small></label>
+    <div class="search"><input type="text" id="shotNote" placeholder="مثلًا: في جاهز، فرع العليا" autocomplete="off" maxlength="120"></div>
+    <p class="refresh-status" id="shotStatus" role="status" hidden></p>
+    <div class="sheet-foot"><button class="btn" id="shotGo" disabled><svg class="i" aria-hidden="true"><use href="#i-camera"/></svg>أضف العرض</button></div>
+  </dialog>
+
+  <dialog id="pullPanel" class="sheet" aria-labelledby="pullTitle">
+    <div class="sheet-head">
+      <h2 id="pullTitle">وش أدوّر لك؟</h2>
+      <button class="icon-btn" data-close aria-label="إغلاق"><svg class="i" aria-hidden="true"><use href="#i-x"/></svg></button>
+    </div>
+    <p class="hint">أدوّر الحين في كل المصادر، وأركّز على اللي تختاره.</p>
+    <p class="field-label" id="pullWhereLabel">وين؟</p>
+    <div class="seg pull-where" role="group" aria-labelledby="pullWhereLabel">
+      <button data-where="near" class="on"><svg class="i" aria-hidden="true"><use href="#i-pin"/></svg>قريب مني</button>
+      <button data-where="riyadh">الرياض</button><button data-where="tabuk">تبوك</button><button data-where="">الكل</button>
+    </div>
+    <div id="pullRadiusBox">
+      <p class="field-label" id="pullRadiusLabel">كم تبعد؟ <small>(وسّع البحث إذا تبي مطاعم أكثر)</small></p>
+      <div class="seg pull-where" id="pullRadius" role="group" aria-labelledby="pullRadiusLabel">
+        <button data-km="1">1 كم</button><button data-km="3" class="on">3 كم</button><button data-km="5">5 كم</button><button data-km="10">10 كم</button>
+      </div>
+    </div>
+    <p class="field-label" id="pullFoodLabel">وش تشتهي؟ <small>(اختياري)</small></p>
+    <div class="chips wrap" id="pullFoods" role="group" aria-labelledby="pullFoodLabel"></div>
+    <label class="field-label" for="pullRest">مطعم معيّن؟ <small>(اختياري)</small></label>
+    <div class="search"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg>
+      <input type="search" id="pullRest" placeholder="مثلًا: بيتزا هت، سيجنتشر…" autocomplete="off" maxlength="40"></div>
+    <div class="sheet-foot"><button class="btn" id="pullGo"><svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg>دوّر الحين</button></div>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" hidden></div>
+
+  <script src="config.js"></script>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

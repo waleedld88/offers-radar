@@ -1,0 +1,65 @@
+name: fast collectors
+
+# Every collector in ONE job (one machine start-up instead of eight: far fewer Actions minutes).
+# How often: change the cron below. Each run is about 5-8 minutes.
+on:
+  schedule:
+    - cron: "0 */2 * * *"     # every 2 hours (UTC)
+  workflow_dispatch:
+
+concurrency:
+  group: radar-fast
+  cancel-in-progress: false
+
+env:
+  SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+  SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+  GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+  GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
+  SEARCH_PROVIDER: ${{ vars.SEARCH_PROVIDER }}
+  SEARCH_API_KEY: ${{ secrets.SEARCH_API_KEY }}
+  TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+  TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+  SHARE_CHAT_ID: ${{ secrets.SHARE_CHAT_ID }}
+  APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
+  VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
+  VAPID_PUBLIC_KEY: ${{ secrets.VAPID_PUBLIC_KEY }}
+  VAPID_SUBJECT: ${{ secrets.VAPID_SUBJECT }}
+  TG_API_ID: ${{ secrets.TG_API_ID }}
+  TG_API_HASH: ${{ secrets.TG_API_HASH }}
+  TG_SESSION: ${{ secrets.TG_SESSION }}
+  DASHBOARD_URL: ${{ vars.DASHBOARD_URL }}
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip }
+      - name: تجهيز
+        run: pip install -r requirements.txt && python -m playwright install --with-deps chromium
+      - name: تيليقرام (حسابي)
+        continue-on-error: true
+        run: python -m pipeline.run collect telegram
+      - name: الأخبار
+        continue-on-error: true
+        run: python -m pipeline.run collect rss
+      - name: قنوات تيليقرام
+        continue-on-error: true
+        run: python -m pipeline.run collect telegram_web
+      - name: مواقع الكوبونات
+        continue-on-error: true
+        run: python -m pipeline.run collect coupons
+      - name: البحث
+        continue-on-error: true
+        run: python -m pipeline.run collect search
+      - name: مواقع المطاعم
+        continue-on-error: true
+        run: python -m pipeline.run collect chain_sites
+      - name: تيك توك وانستقرام وإكس
+        continue-on-error: true
+        run: python -m pipeline.run collect apify
+      - name: قراءة العروض بالذكاء الاصطناعي
+        run: python -m pipeline.run process
