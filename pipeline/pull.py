@@ -20,6 +20,8 @@ STEPS = [("rss", "الأخبار"), ("telegram_web", "قنوات تيليقرا�
          ("process", "قراءة العروض بالذكاء الاصطناعي")]
 CITY_AR = {"riyadh": "الرياض", "tabuk": "تبوك"}
 RADII_KM = (1, 3, 5, 10)
+FOODS = ("بيتزا", "برقر", "شاورما", "بروستد", "قهوة", "حلويات", "سوشي", "مندي", "فطور", "آيس كريم")
+FIELDS = {"city", "food", "restaurant", "lat", "lon", "radius_km"}
 MAX_FOCUS, MAX_SITES = 12, 8
 
 
@@ -37,6 +39,27 @@ def focus_queries(choice: dict) -> list[str]:
     if city:
         return [f"عروض مطاعم {city}", f"خصم مطعم {city}"]
     return []
+
+
+def check_choice(choice) -> str | None:
+    """Don't trust the browser: the reason a choice is refused (→ HTTP 400), or None if it's fine.
+    Same rules as dashboard/api/pull.js."""
+    if not isinstance(choice, dict):
+        return "bad body"
+    if set(choice) - FIELDS:
+        return "unknown field"
+    if choice.get("city") not in (None, "", *CITY_AR):
+        return "bad city"
+    if choice.get("food") not in (None, "", *FOODS):
+        return "bad food"
+    if not isinstance(choice.get("restaurant", ""), str) or len(choice.get("restaurant") or "") > 60:
+        return "bad restaurant"
+    has_pos = choice.get("lat") is not None or choice.get("lon") is not None
+    if has_pos and where_from(choice) is None:
+        return "bad position"
+    if choice.get("radius_km") not in (None, *RADII_KM):
+        return "bad radius"
+    return None
 
 
 def where_from(choice: dict) -> tuple[float, float] | None:

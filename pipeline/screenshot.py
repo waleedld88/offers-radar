@@ -10,7 +10,15 @@ from common import db
 from common.models import RawItem
 from pipeline import process
 
-MAX_BYTES = 6 * 1024 * 1024
+MAX_BYTES = 4 * 1024 * 1024   # the page sends a JPEG ≤1600px, well under this
+MAGIC = {"image/jpeg": (b"\xff\xd8\xff",), "image/png": (b"\x89PNG\r\n\x1a\n",), "image/webp": (b"RIFF",)}
+
+
+def looks_like(data: bytes, mime: str) -> bool:
+    """The bytes really are that kind of image (the Content-Type header alone can lie)."""
+    if mime == "image/webp":
+        return data[:4] == b"RIFF" and data[8:12] == b"WEBP"
+    return any(data.startswith(m) for m in MAGIC.get(mime, ()))
 MIME_EXT = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp"}
 
 
@@ -20,6 +28,8 @@ def add(data: bytes, mime: str, note: str = "") -> dict:
         raise ValueError("unsupported image type")
     if not data or len(data) > MAX_BYTES:
         raise ValueError("image too big or empty")
+    if not looks_like(data, mime):
+        raise ValueError("not really an image")
     digest = hashlib.sha256(data).hexdigest()[:24]
     url = db.upload_media(f"manual/{digest}.{MIME_EXT[mime]}", data, mime)
     item = RawItem(platform="manual", collector="manual_screenshot", external_key=f"shot:{digest}", url=None,

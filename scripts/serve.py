@@ -23,7 +23,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 DASHBOARD = ROOT / "dashboard"
-from pipeline.pull import STEPS, clean_term, focus_queries, prepare, where_from  # noqa: E402,F401 (tests use these)
+from pipeline.pull import STEPS, check_choice, clean_term, focus_queries, prepare, where_from  # noqa: E402,F401 (tests use these)
 
 state = {"running": False, "step": None, "started_at": None, "finished_at": None, "new_items": 0, "error": None}
 lock = threading.Lock()
@@ -51,7 +51,21 @@ def run_all(choice: dict) -> None:
     lock.release()
 
 
+SECURITY_HEADERS = {   # same as dashboard/vercel.json
+    "X-Frame-Options": "SAMEORIGIN",
+    "Content-Security-Policy": "frame-ancestors 'self'",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=(self), payment=(), usb=()",
+}
+
+
 class Handler(SimpleHTTPRequestHandler):
+    def end_headers(self):
+        for k, v in SECURITY_HEADERS.items():
+            self.send_header(k, v)
+        super().end_headers()
+
     def _json(self, code: int, body: dict) -> None:
         data = json.dumps(body, ensure_ascii=False).encode("utf-8")
         self.send_response(code)
@@ -75,13 +89,16 @@ class Handler(SimpleHTTPRequestHandler):
         if path == "/api/screenshot":
             return self.screenshot()
         try:
-            size = min(int(self.headers.get("Content-Length") or 0), 2000)
+            size = int(self.headers.get("Content-Length") or 0)
+            if size > 2000:
+                return self._json(400, {"error": "طلب غير صالح"})
             choice = json.loads(self.rfile.read(size) or b"{}") if size else {}
         except (ValueError, json.JSONDecodeError):
-            choice = {}
+            return self._json(400, {"error": "طلب غير صالح"})
+        if check_choice(choice):
+            return self._json(400, {"error": "طلب غير صالح"})
         if not lock.acquire(blocking=False):
             return self._json(409, state)           # already running
-        choice = choice if isinstance(choice, dict) else {}
         state.update(running=True, step=STEPS[0][1], started_at=_now(), finished_at=None, new_items=0, error=None,
                      focus=focus_queries(choice), nearby=None, followed=None)
         threading.Thread(target=run_all, args=(choice,), daemon=True).start()
@@ -94,10 +111,12 @@ class Handler(SimpleHTTPRequestHandler):
         size = int(self.headers.get("Content-Length") or 0)
         mime = (self.headers.get("Content-Type") or "").split(";")[0].strip()
         if size <= 0 or size > screenshot.MAX_BYTES:
-            return self._json(413, {"error": "الصورة كبيرة (أكبر من 6 ميقا) أو فاضية"})
+            return self._json(413, {"error": "الصورة كبيرة (أكبر من 4 ميقا) أو فاضية"})
         if mime not in screenshot.MIME_EXT:
             return self._json(415, {"error": "ارفع صورة JPG أو PNG"})
         data = self.rfile.read(size)
+        if not screenshot.looks_like(data, mime):
+            return self._json(415, {"error": "ارفع صورة JPG أو PNG"})
         try:
             return self._json(200, screenshot.add(data, mime, unquote(self.headers.get("X-Note") or "")[:300]))
         except Exception as exc:  # noqa: BLE001 - tell the page, keep serving

@@ -19,6 +19,9 @@ const GH = "https://api.github.com";
 const WORKFLOW = "pull.yml";
 const CITIES = new Set(["", "riyadh", "tabuk"]);
 const RADII = [1, 3, 5, 10];
+const FOODS = new Set(["", "بيتزا", "برقر", "شاورما", "بروستد", "قهوة", "حلويات", "سوشي", "مندي", "فطور", "آيس كريم"]);
+const FIELDS = new Set(["city", "food", "restaurant", "lat", "lon", "radius_km"]);
+const MAX_BODY = 2000;
 
 const env = (k, d = "") => (process.env[k] || d).trim();
 const ghHeaders = () => ({
@@ -38,6 +41,24 @@ const configured = () => ["GITHUB_TOKEN", "GITHUB_REPO", "SUPABASE_URL", "SUPABA
 
 // Letters, digits and spaces only, at most 40 characters (same rule as pipeline/pull.py).
 const term = (v) => String(v ?? "").replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 40);
+
+// Don't trust the browser: the reason a choice is refused (→ 400), or null. Same rules as pipeline/pull.py.
+function badChoice(b) {
+  if (!b || typeof b !== "object" || Array.isArray(b)) return "bad body";
+  if (Object.keys(b).some((k) => !FIELDS.has(k))) return "unknown field";
+  if (b.city != null && !CITIES.has(b.city)) return "bad city";
+  if (b.food != null && !FOODS.has(b.food)) return "bad food";
+  if (b.restaurant != null && (typeof b.restaurant !== "string" || b.restaurant.length > 60)) return "bad restaurant";
+  if (b.lat != null || b.lon != null) {
+    const lat = Number(b.lat), lon = Number(b.lon);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) return "bad position";
+  }
+  if (b.radius_km != null && !RADII.includes(b.radius_km)) return "bad radius";
+  return null;
+}
+
+// Error details only on Preview deployments (for testing); the live site says something general.
+const detail = (msg, why) => (env("VERCEL_ENV") === "preview" && why ? `${msg} (${why})` : msg);
 
 function cleanChoice(b) {
   const out = {};
@@ -106,16 +127,23 @@ export default async function handler(req, res) {
     const todays = recent.filter((r) => new Date(Date.parse(r.created_at) + 3 * 3600e3).toISOString().slice(0, 10) === today);
     if (todays.length >= cap) return send(res, 429, { error: `وصلت حد التدوير اليوم (${cap} مرات). التدوير التلقائي شغال.` });
 
-    let body = req.body;
-    if (typeof body === "string") { try { body = JSON.parse(body); } catch { body = {}; } }
-    const choice = JSON.stringify(cleanChoice(body || {}));
+    let body = req.body ?? {};
+    if (typeof body === "string") {
+      if (body.length > MAX_BODY) return send(res, 400, { error: "طلب غير صالح" });
+      try { body = JSON.parse(body || "{}"); } catch { return send(res, 400, { error: "طلب غير صالح" }); }
+    }
+    if (JSON.stringify(body).length > MAX_BODY) return send(res, 400, { error: "طلب غير صالح" });
+    const why = badChoice(body);
+    if (why) return send(res, 400, { error: detail("طلب غير صالح", why) });
+    const choice = JSON.stringify(cleanChoice(body));
     const r = await fetch(`${GH}/repos/${env("GITHUB_REPO")}/actions/workflows/${WORKFLOW}/dispatches`, {
       method: "POST", headers: { ...ghHeaders(), "Content-Type": "application/json" },
       body: JSON.stringify({ ref: env("GITHUB_REF", "main"), inputs: { choice } }),
     });
-    if (r.status !== 204) return send(res, 502, { error: "ما قدرت أكلّم GitHub" });
+    if (r.status !== 204) return send(res, 502, { error: detail("ما قدرت أكلّم GitHub", `github ${r.status}`) });
     return send(res, 202, { available: true, running: true, step: "ينتظر دوره في GitHub" });
-  } catch {
-    return send(res, 500, { error: "صار خطأ، جرّب بعد شوي" });
+  } catch (e) {
+    console.error("pull failed:", e?.message);   // goes to Vercel's logs, never to the visitor
+    return send(res, 500, { error: detail("صار خطأ، جرّب بعد شوي", e?.message) });
   }
 }

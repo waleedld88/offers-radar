@@ -66,3 +66,19 @@ def test_pull_prepare_offline_choice():
     state = {}
     focus, sites, errors = pull.prepare({"city": "riyadh", "food": "بيتزا"}, state)
     assert focus[0] == "عروض بيتزا الرياض" and sites == [] and errors == [] and state["focus"] == focus
+
+
+def test_check_choice_refuses_what_the_page_never_sends():
+    from pipeline.pull import check_choice
+    assert check_choice({}) is None
+    assert check_choice({"city": "tabuk", "food": "مندي", "restaurant": "هرفي", "lat": 28.4, "lon": 36.6, "radius_km": 3}) is None
+    for bad in ([], {"city": "dubai"}, {"food": "x"}, {"admin": 1}, {"lat": 99, "lon": 1},
+                {"lat": 24, "lon": 46, "radius_km": 7}, {"restaurant": "a" * 80}, {"restaurant": 5}):
+        assert check_choice(bad), bad
+
+
+def test_screenshot_bytes_must_match_type():
+    from pipeline.screenshot import looks_like
+    assert looks_like(b"\xff\xd8\xff\xe0rest", "image/jpeg") and looks_like(b"\x89PNG\r\n\x1a\nrest", "image/png")
+    assert looks_like(b"RIFF\0\0\0\0WEBPrest", "image/webp")
+    assert not looks_like(b"<html><script>", "image/jpeg") and not looks_like(b"RIFF\0\0\0\0AVI ", "image/webp")
