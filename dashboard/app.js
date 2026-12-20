@@ -591,7 +591,7 @@ async function watchRefresh() {
   loadNotifs();
 }
 function updatePullUI() {
-  const show = pullReady && (LOCAL || state.owner);
+  const show = pullReady;   // always visible; on Vercel pressing it asks you to sign in (the server checks the owner)
   canPull = show; refreshBtn.hidden = !show; $("#shotBtn").hidden = !(show && LOCAL);
   showSeek();
 }
@@ -614,7 +614,13 @@ document.querySelector(".pull-where").addEventListener("click", (e) => {
   document.querySelectorAll("[data-where]").forEach((x) => x.classList.toggle("on", x === b));
   $("#pullRadiusBox").hidden = pull.where !== "near";
 });
-refreshBtn.addEventListener("click", () => openSheet("#pullPanel"));
+refreshBtn.addEventListener("click", async () => {
+  if (!LOCAL) {   // on the website only the owner can pull: sign in first, then choose
+    const { data: { session } } = await sb.auth.getSession();
+    if (!session) { toast("سجّل دخول أول عشان تدوّر"); openMenu(); return; }
+  }
+  openSheet("#pullPanel");
+});
 
 // "صوّر عرض": a screenshot of an offer inside any app → the AI reads it → it's on the list.
 const SHOT = "/api/screenshot";
