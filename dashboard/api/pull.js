@@ -12,8 +12,13 @@
 //     and the workflow receives it as an environment variable, not as part of a command.
 //   - One pull at a time, and at most PULLS_PER_DAY a day (default 8), so nobody can drain Apify/Gemini.
 //
-// Vercel env: GITHUB_TOKEN, GITHUB_REPO ("owner/name"), SUPABASE_URL, SUPABASE_ANON_KEY,
+//   - The repo is public, so run inputs are public: the choice (with your position) is sent ENCRYPTED
+//     (AES-256-GCM with PULL_KEY, the same secret in Vercel and GitHub); only the workflow can read it.
+//
+// Vercel env: GITHUB_TOKEN, GITHUB_REPO ("owner/name"), SUPABASE_URL, SUPABASE_ANON_KEY, PULL_KEY,
 //             optional GITHUB_REF (default "main"), PULLS_PER_DAY (default 8).
+
+import { createCipheriv, randomBytes } from "node:crypto";
 
 const GH = "https://api.github.com";
 const WORKFLOW = "pull.yml";
@@ -37,7 +42,17 @@ function send(res, code, body) {
   res.status(code).send(JSON.stringify(body));
 }
 
-const configured = () => ["GITHUB_TOKEN", "GITHUB_REPO", "SUPABASE_URL", "SUPABASE_ANON_KEY"].every((k) => env(k));
+const configured = () => ["GITHUB_TOKEN", "GITHUB_REPO", "SUPABASE_URL", "SUPABASE_ANON_KEY", "PULL_KEY"].every((k) => env(k));
+
+// base64url(iv[12] + ciphertext + tag[16]); pipeline/pull.py decrypt_choice reads it.
+function seal(text) {
+  const key = Buffer.from(env("PULL_KEY"), "base64url");
+  if (key.length !== 32) throw new Error("PULL_KEY must be 32 bytes");
+  const iv = randomBytes(12);
+  const c = createCipheriv("aes-256-gcm", key, iv);
+  const body = Buffer.concat([c.update(text, "utf8"), c.final()]);
+  return Buffer.concat([iv, body, c.getAuthTag()]).toString("base64url");
+}
 
 // Letters, digits and spaces only, at most 40 characters (same rule as pipeline/pull.py).
 const term = (v) => String(v ?? "").replace(/[^\p{L}\p{N}\s]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 40);
@@ -135,7 +150,7 @@ export default async function handler(req, res) {
     if (JSON.stringify(body).length > MAX_BODY) return send(res, 400, { error: "طلب غير صالح" });
     const why = badChoice(body);
     if (why) return send(res, 400, { error: detail("طلب غير صالح", why) });
-    const choice = JSON.stringify(cleanChoice(body));
+    const choice = seal(JSON.stringify(cleanChoice(body)));
     const r = await fetch(`${GH}/repos/${env("GITHUB_REPO")}/actions/workflows/${WORKFLOW}/dispatches`, {
       method: "POST", headers: { ...ghHeaders(), "Content-Type": "application/json" },
       body: JSON.stringify({ ref: env("GITHUB_REF", "main"), inputs: { choice } }),

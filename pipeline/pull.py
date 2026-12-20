@@ -8,7 +8,14 @@ Used in two places with the same logic:
       python -m pipeline.pull finish <started_at iso>    → a 🔔 notification with what it found
 
 A choice is {"city", "food", "restaurant", "lat", "lon", "radius_km"}; everything is optional and checked.
+
+Privacy (the repo is public, so anyone can read Actions logs and run inputs):
+  - the choice reaches GitHub encrypted (AES-256-GCM, key PULL_KEY in Vercel and in GitHub secrets),
+    so your position never shows in the run's inputs;
+  - every search term and site is masked (::add-mask::) before anything runs, so later logs show ***;
+  - this module prints counts only, never names, places or error text that could hold a URL.
 """
+import base64
 import json
 import os
 import re
@@ -110,7 +117,7 @@ def prepare(choice: dict, state: dict) -> tuple[list[str], list[str], list[str]]
             if official and official != clean_term(restaurant):   # search both spellings
                 focus += [f"عروض {official}", f"خصم {official}"]
         except Exception as exc:  # noqa: BLE001 - the pull still runs
-            print("follow failed:", exc, file=sys.stderr)
+            print("follow failed:", type(exc).__name__, file=sys.stderr)
     pos = where_from(choice)
     if pos:
         from pipeline import nearby
@@ -125,7 +132,7 @@ def prepare(choice: dict, state: dict) -> tuple[list[str], list[str], list[str]]
             sites += [n["website"] for n in found["nearest"] if n.get("website")]
         except Exception as exc:  # noqa: BLE001 - the normal pull still runs
             errors.append("المطاعم القريبة")
-            print("nearby failed:", exc, file=sys.stderr)
+            print("nearby failed:", type(exc).__name__, file=sys.stderr)
     focus = list(dict.fromkeys(focus))[:MAX_FOCUS]
     sites = list(dict.fromkeys(sites))[:MAX_SITES]
     state["focus"] = focus
@@ -155,15 +162,47 @@ def finish(started_at: str, state: dict | None = None) -> str:
     return body
 
 
+def decrypt_choice(token: str, key_b64: str) -> dict:
+    """The encrypted choice from dashboard/api/pull.js: base64url(iv[12] + ciphertext + tag[16])."""
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    pad = lambda s: s + "=" * (-len(s) % 4)   # noqa: E731
+    key = base64.urlsafe_b64decode(pad(key_b64.strip()))
+    raw = base64.urlsafe_b64decode(pad(token.strip()))
+    return json.loads(AESGCM(key).decrypt(raw[:12], raw[12:], None))
+
+
+def read_choice(arg: str) -> dict:
+    """In GitHub Actions only an encrypted choice is accepted; on this PC plain JSON is fine."""
+    key = os.environ.get("PULL_KEY", "")
+    try:
+        if key and arg and not arg.lstrip().startswith("{"):
+            choice = decrypt_choice(arg, key)
+        elif os.environ.get("GITHUB_ACTIONS") and arg.strip() not in ("", "{}"):
+            print("plain choice refused in Actions", file=sys.stderr)
+            return {}
+        else:
+            choice = json.loads(arg or "{}")
+    except Exception:  # noqa: BLE001 - a bad or tampered input: do the normal pull
+        print("choice unreadable, doing the normal pull", file=sys.stderr)
+        return {}
+    return choice if check_choice(choice) is None else {}
+
+
 def main() -> None:
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
     if cmd == "prepare":
-        try:
-            choice = json.loads(sys.argv[2]) if len(sys.argv) > 2 else {}
-        except json.JSONDecodeError:
-            choice = {}
+        choice = read_choice(sys.argv[2] if len(sys.argv) > 2 else "")
+        ci = bool(os.environ.get("GITHUB_ACTIONS"))
+        if ci:   # hide the position and the chosen words from every later log line
+            for v in (choice.get("restaurant"), choice.get("food"), choice.get("lat"), choice.get("lon")):
+                if v not in (None, ""):
+                    print(f"::add-mask::{v}")
         state: dict = {}
-        focus, sites, _ = prepare(choice, state)
+        focus, sites, errors = prepare(choice, state)
+        if ci:
+            for v in [*focus, *sites, state.get("followed")] + [n.split(" (")[0] for n in (state.get("nearby") or {}).get("nearest", [])]:
+                if v:
+                    print(f"::add-mask::{v}")
         lines = [f"RADAR_FOCUS={'|'.join(focus)}", f"RADAR_SITES={'|'.join(sites)}",
                  f"RADAR_FOLLOWED={state.get('followed') or ''}",
                  f"RADAR_STARTED={datetime.now(timezone.utc).isoformat()}"]
@@ -171,12 +210,13 @@ def main() -> None:
         if out:
             with open(out, "a", encoding="utf-8") as f:
                 f.write("\n".join(lines) + "\n")
-        print("\n".join(lines))
-        if state.get("nearby"):
-            print("nearby:", json.dumps(state["nearby"], ensure_ascii=False))
+        near = state.get("nearby") or {}
+        print(f"prepared: {len(focus)} searches, {len(sites)} sites, nearby places={near.get('places', 0)}"
+              + (f", problems: {len(errors)}" if errors else ""))
     elif cmd == "finish":
         started = sys.argv[2] if len(sys.argv) > 2 else os.environ.get("RADAR_STARTED", "")
-        print(finish(started, {"followed": os.environ.get("RADAR_FOLLOWED")}))
+        body = finish(started, {"followed": os.environ.get("RADAR_FOLLOWED")})
+        print("finished, notification written" if os.environ.get("GITHUB_ACTIONS") else body)
     else:
         raise SystemExit("usage: python -m pipeline.pull prepare '<json>' | finish <started_at>")
 

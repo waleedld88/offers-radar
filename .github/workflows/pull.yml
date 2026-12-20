@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       choice:
-        description: 'JSON: {"city","food","restaurant","lat","lon","radius_km"}'
+        description: "Encrypted choice from the dashboard (never plain: the logs of this repo are public)"
         required: false
         default: "{}"
 
@@ -46,6 +46,7 @@ jobs:
       - name: المطاعم القريبة منك
         env:
           CHOICE: ${{ inputs.choice }}
+          PULL_KEY: ${{ secrets.PULL_KEY }}
         run: python -m pipeline.pull prepare "$CHOICE"
       - name: الأخبار
         continue-on-error: true

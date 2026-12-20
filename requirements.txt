@@ -10,3 +10,4 @@ truststore>=0.9
 pywebpush>=2.0
 pillow>=10
 playwright>=1.48
+cryptography>=42

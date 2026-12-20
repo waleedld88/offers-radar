@@ -4,7 +4,7 @@ name: fast collectors
 # How often: change the cron below. Each run is about 5-8 minutes.
 on:
   schedule:
-    - cron: "0 */2 * * *"     # every 2 hours (UTC)
+    - cron: "7 * * * *"       # every hour (UTC); public repo = free minutes
   workflow_dispatch:
 
 concurrency:
