@@ -50,6 +50,7 @@ const state = {
   budget: null,
   query: "", city: "", near: null, onlyFav: false,
   owner: false, settings: {}, offers: [], unclear: [],
+  pulling: false,   // a search is running now: an empty list means "not yet", not "nothing"
 };
 
 // ───────────────────────── helpers ─────────────────────────
@@ -285,6 +286,7 @@ async function loadOffers() {
 
 function emptyHtml() {
   const box = (title, body) => `<div class="empty">${ic("receipt")}<b>${title}</b>${body}</div>`;
+  if (state.pulling) return `<div class="empty searching">${ic("refresh")}<b>${state.query ? `أدوّر على "${esc(state.query)}" الحين…` : "أدوّر لك الحين…"}</b>أول ما أخلص تطلع النتايج هنا. ممكن ياخذ دقيقتين.</div>`;
   const hasB = state.budget != null;
   if (state.query) return box(
     hasB ? `ما لقيت "${esc(state.query)}" بهالميزانية` : `ما لقيت "${esc(state.query)}" الحين`,
@@ -647,7 +649,13 @@ $("#statusBox").addEventListener("toggle", (e) => e.target.open && loadStatus())
 // Where pulls run: this PC (scripts/serve.py → /api/refresh) or GitHub Actions via Vercel (/api/pull, owner only).
 let REFRESH = "/api/refresh", LOCAL = true, pullReady = false;
 const refreshBtn = $("#refreshBtn"), refreshStatus = $("#refreshStatus");
+function setPulling(on) {
+  if (state.pulling === on) return;
+  state.pulling = on;
+  if (!state.offers.length && !$("#offers .skeleton")) $("#offers").innerHTML = emptyHtml();
+}
 function showRefresh(s) {
+  setPulling(!!s.running);
   refreshBtn.disabled = !!s.running;
   refreshBtn.classList.toggle("busy", !!s.running);
   refreshBtn.querySelector("span").textContent = s.running ? "يدوّر…" : "دوّر الحين";
@@ -665,7 +673,7 @@ async function refreshState() {
 async function watchRefresh() {
   let s = await refreshState();
   while (s?.running) { showRefresh(s); await new Promise((ok) => setTimeout(ok, LOCAL ? 3000 : 6000)); s = await refreshState(); }
-  if (!s) return;
+  if (!s) { setPulling(false); return; }
   refreshStatus.dataset.done = "1";
   showRefresh(s);
   if (LOCAL) {
@@ -786,22 +794,24 @@ $("#pullGo").addEventListener("click", async () => {
   }
   go.disabled = false; go.lastChild.textContent = "دوّر الحين";
   $("#pullPanel").close();
+  state.pulling = true;
   applyFilters(city, near, restaurant || pull.food);
   loadOffers();
   startPull({ city, food: pull.food, restaurant, ...(near ? { ...near, radius_km: pull.radius } : {}) });
 });
 async function startPull(body) {
   refreshBtn.disabled = true; $("#seekBar").hidden = true;
+  setPulling(true);
   const headers = { "Content-Type": "application/json" };
   if (LOCAL) headers["X-Radar"] = "1";
   else {
     const { data: { session } } = await sb.auth.getSession();
-    if (!session) { refreshBtn.disabled = false; toast("سجّل دخول عشان تدوّر"); openMenu(); return; }
+    if (!session) { refreshBtn.disabled = false; setPulling(false); toast("سجّل دخول عشان تدوّر"); openMenu(); return; }
     headers.Authorization = `Bearer ${session.access_token}`;
   }
   const r = await fetch(REFRESH, { method: "POST", headers, body: JSON.stringify(body) }).catch(() => null);
   if (!r || (r.status !== 202 && r.status !== 409)) {
-    refreshBtn.disabled = false;
+    refreshBtn.disabled = false; setPulling(false);
     const why = r && (r.headers.get("content-type") || "").includes("json") ? (await r.json()).error : null;
     toast(why || "ما قدرت أبدأ التدوير"); return;
   }
