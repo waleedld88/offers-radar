@@ -84,7 +84,7 @@ OFFER_SCHEMA = {
                   "description": "Dishes, products, movies, shows, events or services named, each in Arabic "
                                  "and English (\"آيفون 17 برو\", \"فيلم Avatar 3\", \"باقة سوا 50\")"},
         "food_tags": {"type": "ARRAY", "items": {"type": "STRING", "enum": FOOD_TAGS},
-                      "description": "Food offers only (empty for anything else). All that apply. meat = any beef or lamb dish (برجر لحم، كبسة لحم، بخاري، مشاوي، ستيك), alongside its dish tag."},
+                      "description": "Food offers only (empty for anything else). All that apply. grill = kebab-style grills only (مشاوي، كباب، شيش، أوصال), never a flame-grilled burger. meat = any beef or lamb dish (برجر لحم، كبسة لحم، بخاري، مشاوي، ستيك), alongside its dish tag."},
         "confidence": {"type": "NUMBER", "description": "0-1, how sure the extraction is right"},
     },
     "required": ["category", "city", "description_ar", "offer_type", "items", "food_tags", "confidence"],
