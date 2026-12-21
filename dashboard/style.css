@@ -419,3 +419,26 @@ h2 { font: 400 1.25rem/1.3 var(--f-display); margin: 0; }
   .list-tools { gap: 6px; }
   .refresh { padding-inline: 10px; }
 }
+
+/* icon sprite holder (was an inline style; the CSP allows no inline styles) */
+.sprite { position: absolute; }
+
+/* one-time privacy note */
+.privacy-note { position: fixed; inset-inline: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); z-index: 40;
+  display: flex; gap: .75rem; align-items: center; justify-content: space-between; max-width: 560px; margin-inline: auto;
+  background: var(--paper); color: var(--ink); border: 1.5px solid var(--ink); border-radius: 14px; padding: .7rem .9rem;
+  box-shadow: 0 8px 24px rgb(0 0 0 / .18); font-size: .88rem; line-height: 1.5; }
+.privacy-note[hidden] { display: none; }
+.privacy-note p { margin: 0; }
+.privacy-note a { color: inherit; text-decoration: underline; }
+.privacy-note .btn { flex: none; padding: .45rem 1rem; }
+/* privacy page */
+.doc { max-width: 680px; margin: 0 auto; padding: 1.5rem 1.1rem 3rem; line-height: 1.8; }
+.doc h1 { font-size: 1.5rem; margin: 0 0 .5rem; }
+.doc h2 { font-size: 1.05rem; margin: 1.4rem 0 .3rem; }
+.doc a { color: inherit; }
+
+/* password sign-in (owner only) */
+.pw-box { margin-top: .8rem; display: grid; gap: .5rem; }
+.pw-box[hidden] { display: none; }
+details.pw-box > summary { cursor: pointer; font-weight: 500; }

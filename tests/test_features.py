@@ -81,3 +81,24 @@ def test_order_link_must_be_in_post():
     assert real_link("https://jahez.net/r/albaik.", post) == "https://jahez.net/r/albaik"   # trailing dot dropped
     assert real_link("https://made-up.example/offer", post) is None                        # not in the post
     assert real_link("javascript:alert(1)", post) is None and real_link(None, post) is None
+
+
+def test_pull_summary_does_not_claim_other_restaurants():
+    from pipeline.pull import summary
+    fresh = [{"restaurant_label": "برجر فيول", "description_ar": "بطاطس مجانية"},
+             {"restaurant_label": "دومينوز", "description_ar": "دبلها بريال"},
+             {"restaurant_label": "برجر فيول", "description_ar": "هدية يوم الميلاد"}]
+    body = summary(fresh, "سيجنتشر")
+    assert body.startswith("ما لقيت عروض لـ«سيجنتشر»")
+    assert "3 عروض من مطاعم ثانية" in body and "برجر فيول، دومينوز" in body
+
+
+def test_pull_summary_counts_the_searched_restaurant():
+    from pipeline.pull import summary
+    fresh = [{"restaurant_label": "بيتزا هت", "description_ar": "خصم 50%"},
+             {"restaurant_label": "دومينوز", "description_ar": "دبلها"}]
+    body = summary(fresh, "بيتزا هت")
+    assert body.startswith("لقيت عرض واحد لـ«بيتزا هت»")
+    assert "عرض واحد من مطاعم ثانية (دومينوز)" in body
+    assert summary([], None).startswith("دوّرت وما لقيت")
+    assert summary(fresh, None) == "لقيت عرضين جديد: بيتزا هت، دومينوز"

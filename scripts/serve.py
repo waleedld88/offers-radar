@@ -51,9 +51,32 @@ def run_all(choice: dict) -> None:
     lock.release()
 
 
+def supabase_origin() -> str:
+    """The Supabase project the page talks to (from dashboard/config.js, which build_dashboard.py writes)."""
+    try:
+        m = re.search(r'"supabaseUrl":\s*"(https://[A-Za-z0-9.-]+)', (DASHBOARD / "config.js").read_text(encoding="utf-8"))
+    except OSError:
+        m = None
+    return m.group(1) if m else "https://*.supabase.co"
+
+
+def csp(supabase: str) -> str:
+    """What the page loads, and nothing else. Keep in step with dashboard/vercel.json (a test checks).
+      script: our files + the supabase-js module from esm.sh     style/font: our CSS + Google Fonts
+      img: offer pictures can come from any https site            connect: our /api + Supabase (REST, auth, realtime)
+    PostHog (visitor counts, EU): eu-assets.i.posthog.com in script-src, eu.i + eu-assets in connect-src."""
+    ws = supabase.replace("https://", "wss://", 1)
+    return ("default-src 'self'; script-src 'self' https://esm.sh https://eu-assets.i.posthog.com; "
+            "style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; "
+            "img-src 'self' data: blob: https:; "
+            f"connect-src 'self' {supabase} {ws} https://eu.i.posthog.com https://eu-assets.i.posthog.com; "
+            "worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; "
+            "frame-ancestors 'self'")
+
+
 SECURITY_HEADERS = {   # same as dashboard/vercel.json
     "X-Frame-Options": "SAMEORIGIN",
-    "Content-Security-Policy": "frame-ancestors 'self'",
+    "Content-Security-Policy": csp(supabase_origin()),
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "strict-origin-when-cross-origin",
     "Permissions-Policy": "camera=(), microphone=(), geolocation=(self), payment=(), usb=()",

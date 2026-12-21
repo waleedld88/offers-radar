@@ -4,6 +4,8 @@ import os
 import truststore
 from dotenv import load_dotenv
 
+from common.urls import clean_site
+
 # Use the operating system's certificate store (works behind antivirus/proxy HTTPS inspection on Windows).
 truststore.inject_into_ssl()
 load_dotenv()
@@ -36,7 +38,7 @@ SEARCH_DAILY_CAP = int(env("SEARCH_DAILY_CAP", "30"))
 # A "pull now" focus from the dashboard (scripts/serve.py): queries separated by "|"
 FOCUS = [q.strip() for q in env("RADAR_FOCUS", "").split("|") if q.strip()][:12]
 # ...and restaurant websites to read in that pull (the nearby ones), separated by "|"
-FOCUS_SITES = [u.strip() for u in env("RADAR_SITES", "").split("|") if u.strip().startswith("http")][:8]
+FOCUS_SITES = [u for u in map(clean_site, env("RADAR_SITES", "").split("|")) if u][:8]
 LOOKBACK_DAYS = int(env("LOOKBACK_DAYS", "30"))   # how old a post may be; ended offers are dropped later
 CHAIN_RUNS_PER_DAY = int(env("CHAIN_RUNS_PER_DAY", "3"))
 APIFY_TOKEN = env("APIFY_TOKEN")

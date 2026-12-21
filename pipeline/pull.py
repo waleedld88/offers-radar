@@ -19,8 +19,11 @@ import base64
 import json
 import os
 import re
+import secrets
 import sys
 from datetime import datetime, timezone
+
+from common.urls import clean_site
 
 STEPS = [("rss", "الأخبار"), ("telegram_web", "قنوات تيليقرام"), ("coupons", "مواقع الكوبونات"),
          ("search", "البحث"), ("chain_sites", "مواقع المطاعم"), ("apify", "تيك توك وانستقرام وإكس"),
@@ -134,9 +137,19 @@ def prepare(choice: dict, state: dict) -> tuple[list[str], list[str], list[str]]
             errors.append("المطاعم القريبة")
             print("nearby failed:", type(exc).__name__, file=sys.stderr)
     focus = list(dict.fromkeys(focus))[:MAX_FOCUS]
-    sites = list(dict.fromkeys(sites))[:MAX_SITES]
+    sites = list(dict.fromkeys(s for s in map(clean_site, sites) if s))[:MAX_SITES]   # from the DB / OSM: re-check
     state["focus"] = focus
     return focus, sites, errors
+
+
+def env_line(name: str, value) -> str:
+    """One $GITHUB_ENV entry in the multiline form NAME<<DELIM ... DELIM with a random delimiter, so a
+    value holding a newline can never start a line of its own and set another variable (env injection)."""
+    value = str(value or "").replace("\r", " ").replace("\n", " ")
+    delim = f"EOF_{secrets.token_hex(16)}"
+    while delim in value:                   # practically impossible, but never let the value end the block
+        delim = f"EOF_{secrets.token_hex(16)}"
+    return f"{name}<<{delim}\n{value}\n{delim}\n"
 
 
 def new_offers_since(started_at: str) -> list[dict]:
@@ -151,14 +164,45 @@ def finish(started_at: str, state: dict | None = None) -> str:
     state = state or {}
     if not started_at:   # prepare failed before it could note the start: look at the last half hour
         started_at = datetime.fromtimestamp(datetime.now(timezone.utc).timestamp() - 1800, timezone.utc).isoformat()
-    fresh = new_offers_since(started_at)
-    what = f" عن «{state['followed']}»" if state.get("followed") else ""
-    if fresh:
-        names = "، ".join(dict.fromkeys(o["restaurant_label"] for o in fresh))[:180]
-        body = f"لقيت {len(fresh)} عرض جديد{what}: {names}"
-    else:
-        body = f"دوّرت{what} وما لقيت عروض جديدة الحين. كل اللي لقيته موجود عندك."
+    body = summary(new_offers_since(started_at), state.get("followed"))
     db.client().table("notifications").insert({"kind": "system", "title": "خلص التدوير ✓", "body": body}).execute()
+    return body
+
+
+def count_ar(n: int) -> str:
+    """عرض واحد، عرضين، 3 عروض، 11 عرض."""
+    return "عرض واحد" if n == 1 else "عرضين" if n == 2 else f"{n} عروض" if n <= 10 else f"{n} عرض"
+
+
+def is_about(offer: dict, name: str) -> bool:
+    """Is this offer from the restaurant that was searched for (spelling-proof)?"""
+    from pipeline.textnorm import skeleton
+    key = skeleton(name)
+    if not key:
+        return False
+    label = skeleton(offer.get("restaurant_label"))
+    if label and (key in label or (len(label) >= 3 and label in key)):
+        return True
+    return len(key) >= 5 and key in skeleton(offer.get("description_ar"))
+
+
+def summary(fresh: list[dict], followed: str | None = None) -> str:
+    """The 🔔 line after a pull. A restaurant search never counts other restaurants' offers as its own:
+    the page is filtered to that restaurant, so "found 3" with nothing on screen would look broken."""
+    names = lambda rows: "، ".join(dict.fromkeys(o["restaurant_label"] for o in rows))[:180]   # noqa: E731
+    if not followed:
+        if not fresh:
+            return "دوّرت وما لقيت عروض جديدة الحين. كل اللي لقيته موجود عندك."
+        return f"لقيت {count_ar(len(fresh))} {'جديد' if len(fresh) <= 2 or len(fresh) > 10 else 'جديدة'}: {names(fresh)}"
+    mine = [o for o in fresh if is_about(o, followed)]
+    others = [o for o in fresh if o not in mine]
+    if mine:
+        body = f"لقيت {count_ar(len(mine))} لـ«{followed}»."
+    else:
+        body = (f"ما لقيت عروض لـ«{followed}» الحين. صار في قائمة المتابعة، "
+                "وأول ما ينزل له عرض يوصلك تنبيه.")
+    if others:
+        body += f" ولقيت بالطريق {count_ar(len(others))} من مطاعم ثانية ({names(others)}): شيل البحث عشان تشوفها."
     return body
 
 
@@ -203,13 +247,13 @@ def main() -> None:
             for v in [*focus, *sites, state.get("followed")] + [n.split(" (")[0] for n in (state.get("nearby") or {}).get("nearest", [])]:
                 if v:
                     print(f"::add-mask::{v}")
-        lines = [f"RADAR_FOCUS={'|'.join(focus)}", f"RADAR_SITES={'|'.join(sites)}",
-                 f"RADAR_FOLLOWED={state.get('followed') or ''}",
-                 f"RADAR_STARTED={datetime.now(timezone.utc).isoformat()}"]
+        values = {"RADAR_FOCUS": "|".join(focus), "RADAR_SITES": "|".join(sites),
+                  "RADAR_FOLLOWED": state.get("followed") or "",
+                  "RADAR_STARTED": datetime.now(timezone.utc).isoformat()}
         out = os.environ.get("GITHUB_ENV")
         if out:
             with open(out, "a", encoding="utf-8") as f:
-                f.write("\n".join(lines) + "\n")
+                f.write("".join(env_line(k, v) for k, v in values.items()))
         near = state.get("nearby") or {}
         print(f"prepared: {len(focus)} searches, {len(sites)} sites, nearby places={near.get('places', 0)}"
               + (f", problems: {len(errors)}" if errors else ""))

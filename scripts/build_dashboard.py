@@ -18,15 +18,38 @@ from common import config  # noqa: E402  (loads .env)
 DASH = ROOT / "dashboard"
 
 
+def owner_email_hashes() -> list[str]:
+    """SHA-256 of each owner's email (lowercase). The sign-in sheet shows the password box only when the
+    typed email matches, without the page ever holding the email itself. Read with the service key, here only."""
+    import hashlib
+    import httpx
+    url, key = config.env("SUPABASE_URL"), config.env("SUPABASE_SERVICE_KEY")
+    if not (url and key):
+        return []
+    h = {"apikey": key, "Authorization": f"Bearer {key}"}
+    try:
+        ids = {r["user_id"] for r in httpx.get(f"{url}/rest/v1/owners?select=user_id", headers=h, timeout=20).json()}
+        users = httpx.get(f"{url}/auth/v1/admin/users?per_page=200", headers=h, timeout=20).json().get("users", [])
+    except Exception as exc:   # no network: the page simply shows no password box
+        print("owner emails not read:", type(exc).__name__)
+        return []
+    return sorted(hashlib.sha256(u["email"].strip().lower().encode()).hexdigest()
+                  for u in users if u.get("id") in ids and u.get("email"))
+
+
 def write_config():
     anon = config.env("SUPABASE_ANON_KEY") or ""
     if anon.startswith("sb_secret") or "service_role" in anon:
         raise SystemExit("SUPABASE_ANON_KEY looks like the SECRET key; it must be the publishable key.")
     cfg = {"supabaseUrl": config.env("SUPABASE_URL"), "supabaseAnonKey": anon,
-           "vapidPublicKey": config.env("VAPID_PUBLIC_KEY") or ""}
-    missing = [k for k, v in cfg.items() if not v and k != "vapidPublicKey"]
+           "vapidPublicKey": config.env("VAPID_PUBLIC_KEY") or "",
+           "posthogKey": config.env("POSTHOG_KEY") or ""}
+    if cfg["posthogKey"] and not cfg["posthogKey"].startswith("phc_"):
+        raise SystemExit("POSTHOG_KEY must be the public project key (phc_...), never a personal API key.")
+    missing = [k for k, v in cfg.items() if not v and k not in ("vapidPublicKey", "posthogKey")]
     if missing:
         raise SystemExit(f"missing in .env: {missing}")
+    cfg["ownerEmailHashes"] = owner_email_hashes()
     (DASH / "config.js").write_text(f"window.RADAR_CONFIG = {json.dumps(cfg)};\n", encoding="utf-8")
     print("wrote dashboard/config.js")
 

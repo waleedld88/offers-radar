@@ -20,3 +20,17 @@ def test_focus_from_food_or_city_only_and_empty():
 def test_focus_strips_operators_and_length():
     q = serve.focus_queries({"restaurant": 'x" OR from:evil | site:bad.com ' + "a" * 80})[0]
     assert '"' not in q and "|" not in q and ":" not in q and len(q) <= len("عروض ") + 40
+
+
+def test_csp_same_on_vercel_and_locally():
+    import json
+    vercel = json.loads((Path(serve.DASHBOARD) / "vercel.json").read_text(encoding="utf-8"))
+    sent = {h["key"]: h["value"] for h in vercel["headers"][0]["headers"]}
+    policy = serve.csp("https://abc.supabase.co")
+    assert "'unsafe-inline'" not in policy and "'unsafe-eval'" not in policy
+    assert "connect-src 'self' https://abc.supabase.co wss://abc.supabase.co https://eu.i.posthog.com https://eu-assets.i.posthog.com;" in policy
+    if (Path(serve.DASHBOARD) / "config.js").exists():
+        assert sent["Content-Security-Policy"] == serve.SECURITY_HEADERS["Content-Security-Policy"]
+    for k, v in sent.items():
+        if k != "Content-Security-Policy":
+            assert serve.SECURITY_HEADERS[k] == v

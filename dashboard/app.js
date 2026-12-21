@@ -14,6 +14,26 @@ if (!CFG.supabaseUrl || !CFG.supabaseAnonKey) {
 }
 const sb = createClient(CFG.supabaseUrl, CFG.supabaseAnonKey);
 
+// Visitor counts (PostHog, EU servers). Cookieless: nothing is stored on the visitor's device and no
+// one is identified, so it needs no consent banner. If it fails to load, the page carries on.
+if (CFG.posthogKey) {
+  import("https://esm.sh/posthog-js@1").then(({ default: ph }) => ph.init(CFG.posthogKey, {
+    api_host: "https://eu.i.posthog.com", ui_host: "https://eu.posthog.com",
+    cookieless_mode: "always", person_profiles: "identified_only",
+    autocapture: false, capture_pageview: true, capture_pageleave: true,
+    disable_session_recording: true, disable_surveys: true, advanced_disable_decide: false,
+  })).catch(() => {});
+}
+
+// A one-time note on what we store (shown once; remembered on this device only).
+if (!localStorage.getItem("privacy_seen")) {
+  const n = document.querySelector("#privacyNote");
+  if (n) {
+    n.hidden = false;
+    n.querySelector("button").addEventListener("click", () => { localStorage.setItem("privacy_seen", "1"); n.hidden = true; });
+  }
+}
+
 const FOODS = [
   ["بيتزا", "🍕"], ["برقر", "🍔"], ["شاورما", "🌯"], ["بروستد", "🍗"], ["قهوة", "☕"],
   ["حلويات", "🍩"], ["سوشي", "🍣"], ["مندي", "🍚"], ["فطور", "🥞"], ["آيس كريم", "🍦"],
@@ -115,6 +135,7 @@ const DELIVERY = {
   thechefz: ["ذا شفز", "https://thechefz.co/"],
 };
 const isHttp = (u) => /^https?:\/\//i.test(u || "");
+const hostOf = (u) => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return ""; } };
 const OS = /iphone|ipad|ipod/i.test(navigator.userAgent) ? "ios" : /android/i.test(navigator.userAgent) ? "android" : "";
 
 // A delivery-app-wide offer ("50% off on Keeta") has no single restaurant: name it after the app.
@@ -140,18 +161,18 @@ function orderAction(o) {
     if (viaApp && /^(apps\.apple\.com|play\.google\.com)$/.test(host)) {
       return { url: o.order_url, label: `افتح تطبيق ${name}` };
     }
-    if (o.restaurant_website && sameHost(o.restaurant_website)) return { url: o.order_url, label: `اطلب من موقع ${name}` };
-    return { url: o.order_url, label: "افتح رابط العرض" };
+    if (o.restaurant_website && sameHost(o.restaurant_website)) return { url: o.order_url, label: `اطلب من موقع ${name}`, dest: host };
+    return { url: o.order_url, label: "افتح رابط العرض", dest: host };   // a scraped link: show where it really goes
   }
   if (delivery) return { url: delivery[1], label: `اطلب من ${delivery[0]}`, hint: name === "المطعم" ? "" : `ابحث عن ${name} داخل التطبيق` };
   if (viaApp) {
     const store = OS === "ios" ? o.restaurant_app_ios : OS === "android" ? o.restaurant_app_android
       : o.restaurant_app_ios || o.restaurant_app_android;
     if (isHttp(store)) return { url: store, label: `حمّل تطبيق ${name}` };
-    if (isHttp(o.restaurant_website)) return { url: o.restaurant_website, label: `موقع ${name}` };
+    if (isHttp(o.restaurant_website)) return { url: o.restaurant_website, label: `موقع ${name}`, dest: hostOf(o.restaurant_website) };
     return { url: `https://www.google.com/search?q=${encodeURIComponent(`تطبيق ${name}`)}`, label: `دوّر على تطبيق ${name}` };
   }
-  if (isHttp(o.restaurant_website)) return { url: o.restaurant_website, label: `اطلب من موقع ${name}` };
+  if (isHttp(o.restaurant_website)) return { url: o.restaurant_website, label: `اطلب من موقع ${name}`, dest: hostOf(o.restaurant_website) };
   const post = (o.sources || []).find((s) => isHttp(s.url));
   if (post) return { url: post.url, label: `شوف الإعلان على ${PLATFORM[post.platform] || "المصدر"}` };
   return null;
@@ -178,8 +199,9 @@ function card(o, row = null) {
   const order = act
     ? `<a class="order" href="${esc(act.url)}" target="_blank" rel="noopener">
         <span>${ic("bag")}${esc(act.label)}</span><span class="order-go" aria-hidden="true">←</span></a>
-       ${act.hint ? `<p class="order-hint">${esc(act.hint)}</p>` : ""}` : "";
-  return `<article class="card ${o.is_favorite ? "fav" : ""}" id="offer-${o.id}" style="--i:${Math.min(card.i++, 8)}">
+       ${act.hint ? `<p class="order-hint">${esc(act.hint)}</p>` : ""}
+       ${act.dest ? `<p class="order-hint">يفتح: <bdi dir="ltr">${esc(act.dest)}</bdi></p>` : ""}` : "";
+  return `<article class="card ${o.is_favorite ? "fav" : ""}" id="offer-${o.id}" data-i="${Math.min(card.i++, 8)}">
     ${o.is_favorite ? `<span class="ribbon">${ic("star")}من مفضلتك</span>` : ""}
     <div class="paper">
       <div class="card-top"><div><h3 class="rest">${esc(titleFor(o))}</h3>
@@ -256,6 +278,7 @@ async function loadOffers() {
   $("#offers").innerHTML = rows.length ? rows.map((r) => card(r.offer, r.max_order_value !== undefined ? r : null)).join("") : emptyHtml();
   $("#unclearCount").textContent = u.length ? `(${u.length})` : "";
   $("#unclear").innerHTML = u.length ? u.map((o) => card(o)).join("") : '<p class="hint">ما فيه شي هنا الحين.</p>';
+  document.querySelectorAll(".card[data-i]").forEach((el) => el.style.setProperty("--i", el.dataset.i));   // CSP: no inline style=""
   $("#updated").textContent = `آخر تحديث ${new Date().toLocaleTimeString("ar-SA-u-nu-latn", { hour: "numeric", minute: "2-digit" })}`;
   focusHash();
 }
@@ -399,8 +422,13 @@ $("#favSearch").addEventListener("input", debounce(renderFavs, 150));
 
 // ───────────────────────── notifications ─────────────────────────
 async function loadNotifs() {
-  const { data } = await sb.from("notifications").select("*").order("created_at", { ascending: false }).limit(40);
-  const list = data || [];
+  if (!state.owner) {   // notifications are the owner's only (the database returns nothing to others)
+    $("#bellCount").hidden = true;
+    $("#notifs").innerHTML = `<div class="empty">${ic("bell")}<b>التنبيهات لصاحب الأداة</b>سجّل دخول عشان تشوفها.</div>`;
+    return;
+  }
+  const { data, error } = await sb.from("notifications").select("*").order("created_at", { ascending: false }).limit(40);
+  const list = error ? [] : data || [];
   const unread = list.filter((n) => !n.read_at).length;
   $("#bellCount").hidden = !unread; $("#bellCount").textContent = unread > 9 ? "9+" : unread;
   $("#notifs").innerHTML = list.length ? list.map((n) => `<div class="notif ${n.read_at ? "" : "unread"}">
@@ -411,6 +439,7 @@ async function loadNotifs() {
 $("#btnBell").addEventListener("click", () => { openSheet("#bellPanel"); loadNotifs(); renderPushBox(); });
 $("#notifs").addEventListener("click", (e) => { if (e.target.closest("[data-goto]")) { $("#bellPanel").close(); setTimeout(focusHash, 50); } });
 $("#markRead").addEventListener("click", async () => {
+  if (!state.owner) return;
   await sb.from("notifications").update({ read_at: new Date().toISOString() }).is("read_at", null);
   loadNotifs();
 });
@@ -433,6 +462,11 @@ async function renderPushBox() {
     return;
   }
   if (!CFG.vapidPublicKey) { box.innerHTML = ""; return; }
+  if (!state.owner) {
+    box.innerHTML = `<span class="push-text">إشعارات الجوال لصاحب الأداة بس. سجّل دخول أول.</span><button class="btn" id="btnPushLogin">${ic("user")}سجّل دخول</button>`;
+    $("#btnPushLogin").addEventListener("click", () => { $("#bellPanel").close(); openMenu(); });
+    return;
+  }
   const reg = await navigator.serviceWorker.ready;
   const sub = await reg.pushManager.getSubscription();
   if (sub && Notification.permission === "granted") { box.innerHTML = `${ic("check")}<span>إشعارات الجوال مفعّلة على هالجهاز</span>`; return; }
@@ -443,14 +477,16 @@ async function renderPushBox() {
   $("#btnPush").addEventListener("click", enablePush);
 }
 async function enablePush() {
+  if (!state.owner) { toast("سجّل دخول أول عشان تفعّل الإشعارات"); openMenu(); return; }
   try {
     if (await Notification.requestPermission() !== "granted") return renderPushBox();
     const reg = await navigator.serviceWorker.ready;
     const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(CFG.vapidPublicKey) });
     const j = sub.toJSON();
     const { error } = await sb.from("push_subscriptions")
-      .insert({ endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth, user_agent: navigator.userAgent.slice(0, 200) });
-    if (error && error.code !== "23505") throw error;
+      .upsert({ endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth, user_agent: navigator.userAgent.slice(0, 200) },
+        { onConflict: "endpoint" });
+    if (error) throw error;
     toast("تمام! بتوصلك الإشعارات ✓");
   } catch (err) {
     toast("ما قدرت أفعّل الإشعارات: " + (err.message || err));
@@ -469,7 +505,31 @@ async function renderMenu() {
     body.innerHTML = `<p>تقدر تتصفح العروض بدون دخول. الدخول بس عشان تحفظ مفضلتك وإعداداتك.</p>
       <label class="field">إيميلك<input type="email" id="email" autocomplete="email" inputmode="email" dir="ltr"></label>
       <button class="btn" id="btnLogin">أرسل لي رابط الدخول</button>
-      <p class="hint">بيوصلك إيميل فيه رابط، اضغطه وبتدخل مباشرة. ما فيه كلمة مرور.</p>`;
+      <p class="hint">بيوصلك إيميل فيه رابط، اضغطه وبتدخل مباشرة.</p>
+      <p class="hint">تدخل مرة وحدة بس في كل جهاز. من الجوال: اضغط مطوّل على الرابط واختر «فتح في Chrome» (أو Safari)، لا تفتحه داخل تطبيق الإيميل، عشان يتذكرك.</p>
+      <div class="pw-box" id="pwBox" hidden>
+        <label class="field">كلمة المرور<input type="password" id="pw" autocomplete="current-password" dir="ltr"></label>
+        <button class="btn ghost" id="btnPw">ادخل بكلمة المرور</button></div>`;
+    // The password box shows only for the owner's email. The page holds a SHA-256 of it, never the email itself.
+    const showPw = async () => {
+      const mine = await isOwnerEmail($("#email").value);
+      $("#pwBox").hidden = !mine;
+      if (!mine) $("#pw").value = "";
+    };
+    $("#email").addEventListener("input", showPw);
+    $("#email").addEventListener("change", showPw);
+    setTimeout(showPw, 300);   // the browser may autofill the email
+    const pwLogin = async () => {
+      const email = $("#email").value.trim(), password = $("#pw").value;
+      if (!email || !password) return toast("اكتب إيميلك وكلمة المرور");
+      $("#btnPw").disabled = true;
+      const { error } = await sb.auth.signInWithPassword({ email, password });
+      $("#btnPw").disabled = false;
+      if (error) return toast(/rate|many/i.test(error.message) ? "محاولات كثيرة، استنى شوي وجرّب" : "الإيميل أو كلمة المرور غلط");
+      $("#menuPanel").close(); toast("أهلًا 👋 دخلت");
+    };
+    $("#btnPw").addEventListener("click", pwLogin);
+    $("#pw").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); pwLogin(); } });
     $("#btnLogin").addEventListener("click", async () => {
       const email = $("#email").value.trim(); if (!email) return;
       const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: location.origin + location.pathname } });
@@ -499,6 +559,12 @@ async function renderMenu() {
     <div class="field">بطاقاتك <span class="hint">عروض البطاقات اللي ما عندك تختفي. ما تختار شي = تشوف الكل.</span>
       <div class="chips wrap">${Object.entries(CARDS).map(([k, v]) =>
         `<button class="chip ${cards.has(k) ? "on" : ""}" data-card="${k}">${v}</button>`).join("")}</div></div>
+    <details class="field pw-box"><summary>كلمة المرور <span class="hint">(اختياري: عشان تدخل بدون رابط الإيميل)</span></summary>
+      <input type="email" autocomplete="username" value="${esc(session.user.email)}" hidden>
+      <label class="field">كلمة مرور جديدة<input type="password" id="pwNew" autocomplete="new-password" minlength="10" dir="ltr"></label>
+      <label class="field">اكتبها مرة ثانية<input type="password" id="pwNew2" autocomplete="new-password" minlength="10" dir="ltr"></label>
+      <span class="hint">10 حروف على الأقل. خلّها طويلة وما تستخدمها في مكان ثاني.</span>
+      <button class="btn ghost" id="btnPwSave">احفظ كلمة المرور</button></details>
     <div class="sheet-foot"><button class="btn" id="btnSave">احفظ</button>
       <button class="btn ghost" id="btnOut">تسجيل خروج</button></div>`;
   $("#sMode").addEventListener("click", (e) => {
@@ -508,6 +574,30 @@ async function renderMenu() {
   body.querySelectorAll("[data-card]").forEach((b) => b.addEventListener("click", () => b.classList.toggle("on")));
   $("#btnOut").addEventListener("click", logout);
   $("#btnSave").addEventListener("click", saveSettings);
+  $("#btnPwSave").addEventListener("click", savePassword);
+}
+
+async function isOwnerEmail(raw) {
+  const hashes = CFG.ownerEmailHashes || [];
+  const email = String(raw || "").trim().toLowerCase();
+  if (!hashes.length || !email.includes("@") || !crypto.subtle) return false;
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(email));
+  const hex = [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return hashes.includes(hex);
+}
+
+// Only the owner sees this box. Everyone else signs in with the email link only.
+async function savePassword() {
+  const a = $("#pwNew").value, b = $("#pwNew2").value;
+  if (a.length < 10) return toast("كلمة المرور لازم 10 حروف على الأقل");
+  if (a !== b) return toast("الكلمتين مو نفس بعض");
+  $("#btnPwSave").disabled = true;
+  const { error } = await sb.auth.updateUser({ password: a });
+  $("#btnPwSave").disabled = false;
+  if (error) return toast(/same|different/i.test(error.message) ? "هذي نفس كلمة المرور القديمة"
+    : /reauth|recent/i.test(error.message) ? "سجّل خروج وادخل من جديد، بعدين غيّرها" : "ما انحفظت، جرّب بعد شوي");
+  $("#pwNew").value = $("#pwNew2").value = "";
+  toast("انحفظت كلمة المرور ✓ تقدر تدخل فيها من أي جهاز");
 }
 
 async function saveSettings() {
@@ -526,7 +616,7 @@ async function saveSettings() {
   Object.assign(state.settings, values);
   toast("انحفظت الإعدادات ✓"); $("#menuPanel").close(); loadOffers();
 }
-async function logout() { await sb.auth.signOut(); state.owner = false; $("#menuPanel").close(); toast("سجّلت خروج"); }
+async function logout() { await sb.auth.signOut(); state.owner = false; $("#menuPanel").close(); loadNotifs(); toast("سجّلت خروج"); }
 
 async function loadSettings() {
   const { data } = await sb.from("settings").select("key,value");
@@ -753,11 +843,11 @@ $("#query").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.prev
 // ───────────────────────── start ─────────────────────────
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
 sb.auth.onAuthStateChange(async (event) => {
-  if (event === "SIGNED_IN" || event === "SIGNED_OUT") { await loadSettings(); loadOffers(); }
+  if (event === "SIGNED_IN" || event === "SIGNED_OUT") { await loadSettings(); loadOffers(); loadNotifs(); }
 });
 window.addEventListener("hashchange", focusHash);
-document.addEventListener("visibilitychange", () => { if (!document.hidden) { loadNotifs(); } });
-setInterval(() => !document.hidden && loadNotifs(), 60000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden && state.owner) { loadNotifs(); } });
+setInterval(() => !document.hidden && state.owner && loadNotifs(), 60000);
 
 (async () => {
   localStorage.removeItem("budget");

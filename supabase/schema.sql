@@ -234,6 +234,12 @@ returns setof raw_items language sql as $$
   returning r.*
 $$;
 
+-- Pipeline-only: the collectors call these with the service key; the website must not (008_security_fixes).
+revoke execute on function claim_raw_items(int) from public, anon, authenticated;
+revoke execute on function bump_usage(text, numeric) from public, anon, authenticated;
+grant execute on function claim_raw_items(int) to service_role;
+grant execute on function bump_usage(text, numeric) to service_role;
+
 -- Images downloaded from Telegram / screenshots, served publicly for the dashboard thumbnails.
 insert into storage.buckets (id, name, public) values ('media', 'media', true)
 on conflict (id) do nothing;
@@ -346,6 +352,7 @@ create policy "public read food terms"  on food_terms     for select using (true
 -- Owner writes (split duplicate, change budget): only logged-in users listed in owners.
 create table if not exists owners (user_id uuid primary key);
 alter table owners enable row level security;
+create policy "owner sees self" on owners for select using (user_id = auth.uid());
 create policy "owner write offers"   on offers        for all using (auth.uid() in (select user_id from owners));
 create policy "owner write sources"  on offer_sources for all using (auth.uid() in (select user_id from owners));
 create policy "owner write settings" on settings      for all using (auth.uid() in (select user_id from owners));

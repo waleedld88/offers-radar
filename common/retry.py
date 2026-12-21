@@ -57,3 +57,43 @@ def http_post(url: str, **kwargs) -> httpx.Response:
                    timeout=kwargs.pop("timeout", 30), **kwargs)
     r.raise_for_status()
     return r
+
+
+def safe_get(url: str, max_redirects: int = 5, **kwargs) -> httpx.Response:
+    """GET a URL that came from scraped data: every hop (redirects included) must be a public http(s)
+    address, so a page can't make us read localhost, the LAN or a cloud metadata service (SSRF).
+    Raises common.urls.UnsafeURL when refused, httpx errors like http_get otherwise."""
+    from urllib.parse import urljoin
+
+    from common.urls import require_public_url
+    headers = {**HTTP_HEADERS, **kwargs.pop("headers", {})}
+    timeout = kwargs.pop("timeout", 20)
+    for _ in range(max_redirects + 1):
+        require_public_url(url)
+        r = httpx.get(url, headers=headers, timeout=timeout, follow_redirects=False, **kwargs)
+        if not r.is_redirect:
+            r.raise_for_status()
+            return r
+        url = urljoin(str(r.url), r.headers.get("location", ""))
+    raise httpx.TooManyRedirects("too many redirects", request=r.request)
+
+
+def redirects_stay_public(url: str, max_redirects: int = 5, **kwargs) -> bool:
+    """Walk a redirect chain without downloading bodies: True if every hop is a public http(s) address
+    and it ends within max_redirects. For callers that can't check hops themselves (a headless browser)."""
+    from urllib.parse import urljoin
+
+    from common.urls import is_public_url
+    headers = {**HTTP_HEADERS, **kwargs.pop("headers", {})}
+    for _ in range(max_redirects + 1):
+        if not is_public_url(url):
+            return False
+        try:
+            with httpx.stream("GET", url, headers=headers, timeout=kwargs.get("timeout", 15),
+                              follow_redirects=False) as r:
+                if not r.is_redirect:
+                    return True
+                url = urljoin(str(r.url), r.headers.get("location", ""))
+        except httpx.HTTPError:
+            return True          # unreachable: nothing more to follow (the browser will fail the same way)
+    return False

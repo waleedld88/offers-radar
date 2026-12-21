@@ -25,7 +25,9 @@ import httpx
 
 from common import config, db
 from common.models import RawItem
+from common.retry import redirects_stay_public, safe_get
 from common.runs import RunStats
+from common.urls import UnsafeURL, is_public_url
 
 log = logging.getLogger("radar")
 
@@ -76,10 +78,10 @@ def allowed(url: str) -> bool:
     """Respect the site's robots.txt (no file or unreadable = allowed, as browsers do)."""
     root = f"{urlparse(url).scheme}://{urlparse(url).netloc}"
     try:
-        r = httpx.get(root + "/robots.txt", timeout=10, follow_redirects=True, headers={"User-Agent": UA})
-    except httpx.HTTPError:
-        return True
-    if r.status_code >= 400:
+        r = safe_get(root + "/robots.txt", timeout=10, headers={"User-Agent": UA})
+    except UnsafeURL:
+        return False                                      # robots.txt redirects to an internal address
+    except httpx.HTTPError:                               # includes 4xx/5xx
         return True
     rp = RobotFileParser()
     rp.parse(r.text.splitlines())
@@ -117,6 +119,29 @@ def site_list() -> list[tuple[str, str]]:
     return CHAIN_PAGES + [(r["name_ar"], r["website"]) for r in batch]
 
 
+def guard_route(route) -> None:
+    """Playwright route handler: the page (and its scripts, frames, redirects) may only reach public
+    http(s) addresses, never localhost, the LAN or a cloud metadata service (SSRF)."""
+    url = route.request.url
+    if urlparse(url).scheme not in ("http", "https"):
+        return route.continue_()                          # data:, blob: … never leave the browser
+    if not is_public_url(url):
+        log.warning("chain_sites: blocked a request to a non-public address")
+        return route.abort("blockedbyclient")
+    # The browser follows redirects WITHOUT asking this route again, so fetch here without following
+    # them and check where a redirect leads (every hop) before handing it to the browser.
+    try:
+        resp = route.fetch(max_redirects=0)
+    except Exception:  # noqa: BLE001 - network error: fail like the browser would
+        return route.abort("failed")
+    if 300 <= resp.status < 400 and resp.headers.get("location"):
+        target = urljoin(url, resp.headers["location"])
+        if not redirects_stay_public(target, headers={"User-Agent": UA}):
+            log.warning("chain_sites: blocked a redirect to a non-public address")
+            return route.abort("blockedbyclient")
+    return route.fulfill(response=resp)
+
+
 def settle(page) -> None:
     """Wait until the offers have drawn: network quiet (max 15 s), then scroll for lazy cards."""
     try:
@@ -142,6 +167,9 @@ def settle(page) -> None:
 
 def read_site(ctx, name: str, url: str, stats: RunStats) -> RawItem | None:
     """Open the site, follow its offers link if it has one, and return the page as a raw item."""
+    if not is_public_url(url):
+        stats.notes.append(f"{name}: not a public web address, skipped")
+        return None
     if not allowed(url):
         stats.notes.append(f"{name}: robots.txt says no, skipped")
         return None
@@ -151,15 +179,18 @@ def read_site(ctx, name: str, url: str, stats: RunStats) -> RawItem | None:
         if resp and resp.status >= 400:
             stats.notes.append(f"{name}: HTTP {resp.status}, skipped")
             return None
+        if not is_public_url(page.url):                   # redirected somewhere internal
+            stats.notes.append(f"{name}: redirected to a non-public address, skipped")
+            return None
         page.wait_for_timeout(4000)
         links = page.eval_on_selector_all(
             "a[href]", "els => els.map(e => [e.innerText || (e.querySelector('img') || {}).alt || '', e.getAttribute('href')])")
         codes = sorted({m.group(1) for _, h in links for m in CODE_IN_LINK.finditer(h or "")})
         home_text = page.inner_text("body")
         target = offers_link(page.url, links) if not OFFER_LINK.search(urlparse(page.url).path) else None
-        if target and allowed(target):
+        if target and is_public_url(target) and allowed(target):
             resp = page.goto(target, wait_until="domcontentloaded", timeout=30000)
-            if resp and resp.status >= 400:
+            if (resp and resp.status >= 400) or not is_public_url(page.url):
                 return None
         settle(page)                                     # however we got here, let the offers load
         clear_banners(page)
@@ -199,7 +230,10 @@ def collect(stats: RunStats) -> list[RawItem]:
     items: list[RawItem] = []
     with sync_playwright() as p:
         browser = p.chromium.launch()
-        ctx = browser.new_context(locale="ar-SA", user_agent=UA, viewport={"width": 1280, "height": 1800})
+        # Service workers would bypass the route guard, so they're off.
+        ctx = browser.new_context(locale="ar-SA", user_agent=UA, viewport={"width": 1280, "height": 1800},
+                                  service_workers="block")
+        ctx.route("**/*", guard_route)
         for name, url in site_list():
             try:
                 if (item := read_site(ctx, name, url, stats)):

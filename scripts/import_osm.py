@@ -18,6 +18,7 @@ import httpx
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from common import db  # noqa: E402
+from common.urls import clean_site  # noqa: E402
 from pipeline.textnorm import name_key  # noqa: E402
 
 BBOX = {  # south, west, north, east
@@ -78,10 +79,10 @@ def fetch(city: str) -> list[dict]:
 
 
 def website_of(tags: dict) -> str | None:
-    """The place's own site from OSM tags (http/https only)."""
+    """The place's own site from OSM tags: http/https with a real host. Anyone can edit OSM, so control
+    characters and newlines are stripped and anything that doesn't parse as a plain web address is dropped."""
     for k in ("website", "contact:website", "brand:website", "url"):
-        v = (tags.get(k) or "").strip()
-        if v.lower().startswith(("http://", "https://")):
+        if (v := clean_site(tags.get(k))):
             return v
     return None
 

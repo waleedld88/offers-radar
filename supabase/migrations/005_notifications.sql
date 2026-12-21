@@ -25,17 +25,18 @@ create table if not exists push_subscriptions (
 alter table notifications      enable row level security;
 alter table push_subscriptions enable row level security;
 
--- Staging (single user): the dashboard can read notifications and mark them read.
+-- Owner only (tightened in 008_security_fixes.sql): only the signed-in owner reads notifications, marks
+-- them read and registers a phone for push. The collectors use the service key.
 drop policy if exists "read notifications" on notifications;
-create policy "read notifications" on notifications for select using (true);
+create policy "read notifications" on notifications for select to authenticated
+  using (auth.uid() in (select user_id from owners));
 drop policy if exists "mark read" on notifications;
-create policy "mark read" on notifications for update using (true) with check (true);
--- A browser can register itself for push; nobody can read the list except the collectors (secret key).
+create policy "mark read" on notifications for update to authenticated
+  using (auth.uid() in (select user_id from owners)) with check (auth.uid() in (select user_id from owners));
 drop policy if exists "subscribe" on push_subscriptions;
-create policy "subscribe" on push_subscriptions for insert with check (true);
 
 grant all on notifications, push_subscriptions to service_role;
-grant select on notifications to anon, authenticated;
-grant update (read_at) on notifications to anon, authenticated;
-grant insert on push_subscriptions to anon, authenticated;
-grant usage on all sequences in schema public to anon, authenticated, service_role;
+grant select on notifications to authenticated;
+grant update (read_at) on notifications to authenticated;
+grant usage on all sequences in schema public to authenticated, service_role;
+-- push_subscriptions policies and grants: see 008_security_fixes.sql

@@ -4,6 +4,7 @@ import json
 import logging
 import re
 from datetime import datetime, timezone
+from urllib.parse import urlparse
 
 from common import config, db
 from common.retry import http_post
@@ -20,6 +21,25 @@ def to_plain(text_html: str) -> tuple[str, str]:
     return (lines[0] if lines else "عرض جديد"), "\n".join(lines[1:])
 
 
+# Real browser push services. A subscription pointing anywhere else would make us POST every offer to
+# that address (and from GitHub's network), so it's skipped.
+PUSH_HOSTS = ("fcm.googleapis.com", "web.push.apple.com")
+PUSH_HOST_SUFFIXES = (".push.services.mozilla.com", ".notify.windows.com", ".push.apple.com")
+
+
+def push_endpoint_ok(endpoint: str) -> bool:
+    """True only for an https endpoint on a known push service."""
+    try:
+        p = urlparse(str(endpoint or ""))
+        host = (p.hostname or "").lower()
+        p.port
+    except ValueError:
+        return False
+    if p.scheme != "https" or p.username or p.password or p.port not in (None, 443):
+        return False
+    return host in PUSH_HOSTS or host.endswith(PUSH_HOST_SUFFIXES)
+
+
 def web_push(title: str, body: str, offer_id: int | None) -> int:
     if not (config.VAPID_PRIVATE_KEY and config.VAPID_SUBJECT):
         return 0
@@ -31,6 +51,9 @@ def web_push(title: str, body: str, offer_id: int | None) -> int:
                          ensure_ascii=False)
     delivered = 0
     for s in subs:
+        if not push_endpoint_ok(s.get("endpoint")):
+            log.warning("push skipped: subscription %s is not on a known push service", s.get("id"))
+            continue
         try:
             webpush({"endpoint": s["endpoint"], "keys": {"p256dh": s["p256dh"], "auth": s["auth"]}}, payload,
                     vapid_private_key=config.VAPID_PRIVATE_KEY, vapid_claims={"sub": config.VAPID_SUBJECT},

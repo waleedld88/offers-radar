@@ -6,7 +6,7 @@ from google import genai
 from google.genai import errors, types
 
 from common import config, db
-from common.retry import RateLimiter, http_get
+from common.retry import RateLimiter, safe_get
 
 FOOD_TAGS = ["pizza", "burger", "shawarma", "broasted", "chicken", "coffee", "sushi", "pasta", "rice",
              "sandwich", "dessert", "breakfast", "juice", "grill", "seafood", "other"]
@@ -195,8 +195,8 @@ def _image_parts(urls: list[str]) -> list:
     parts = []
     for url in urls[:MAX_IMAGES]:
         try:
-            r = http_get(url, timeout=20)
-        except Exception:  # noqa: BLE001 - a dead image link shouldn't fail the item
+            r = safe_get(url, timeout=20)     # scraped link: public hosts only (no localhost/LAN/metadata)
+        except Exception:  # noqa: BLE001 - a dead or refused image link shouldn't fail the item
             continue
         mime = r.headers.get("content-type", "image/jpeg").split(";")[0]
         if mime.startswith("image/") and len(r.content) <= MAX_IMAGE_BYTES:
