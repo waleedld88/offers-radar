@@ -9,7 +9,7 @@ from common import config, db
 from common.retry import RateLimiter, safe_get
 
 FOOD_TAGS = ["pizza", "burger", "shawarma", "broasted", "chicken", "coffee", "sushi", "pasta", "rice",
-             "sandwich", "dessert", "breakfast", "juice", "grill", "seafood", "other"]
+             "sandwich", "dessert", "breakfast", "juice", "grill", "seafood", "meat", "other"]
 MAX_IMAGES = 3
 MAX_IMAGE_BYTES = 5_000_000
 
@@ -78,7 +78,8 @@ OFFER_SCHEMA = {
         "ends_on": _s("End date YYYY-MM-DD if stated or clearly implied"),
         "items": {"type": "ARRAY", "items": {"type": "STRING"},
                   "description": "Dishes/products named, each in Arabic and English"},
-        "food_tags": {"type": "ARRAY", "items": {"type": "STRING", "enum": FOOD_TAGS}},
+        "food_tags": {"type": "ARRAY", "items": {"type": "STRING", "enum": FOOD_TAGS},
+                      "description": "All that apply. meat = any beef or lamb dish (برجر لحم، كبسة لحم، بخاري، مشاوي، ستيك), alongside its dish tag."},
         "confidence": {"type": "NUMBER", "description": "0-1, how sure the extraction is right"},
     },
     "required": ["city", "description_ar", "offer_type", "items", "food_tags", "confidence"],
@@ -224,7 +225,8 @@ CART_SCHEMA = {
         "delivery_fee": _n("Delivery fee in SAR"),
         "app": _s("App: restaurant_app, jahez, hungerstation, keeta, mrsool, toyou, careem, unknown"),
         "items": {"type": "ARRAY", "items": {"type": "STRING"}},
-        "food_tags": {"type": "ARRAY", "items": {"type": "STRING", "enum": FOOD_TAGS}},
+        "food_tags": {"type": "ARRAY", "items": {"type": "STRING", "enum": FOOD_TAGS},
+                      "description": "All that apply. meat = any beef or lamb dish (برجر لحم، كبسة لحم، بخاري، مشاوي، ستيك), alongside its dish tag."},
     },
     "required": ["is_order", "items", "food_tags"],
 }

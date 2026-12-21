@@ -75,14 +75,14 @@ def test_github_env_uses_random_heredoc(tmp_path, monkeypatch):
     pull.main()
     text = out.read_text(encoding="utf-8")
     assert "\nEVIL=1" not in text and not any(ln.startswith("EVIL") for ln in text.splitlines())
-    # parse it like the runner does: only our four names come out
+    # parse it like the runner does: only our own names come out
     names, lines = [], iter(text.splitlines())
     for ln in lines:
         n, d = ln.split("<<")
         names.append(n)
         while next(lines) != d:
             pass
-    assert names == ["RADAR_FOCUS", "RADAR_SITES", "RADAR_FOLLOWED", "RADAR_STARTED"]
+    assert names == ["RADAR_FOCUS", "RADAR_SITES", "RADAR_FOLLOWED", "RADAR_FOOD", "RADAR_STARTED"]
 
 
 def test_prepare_revalidates_sites(monkeypatch):

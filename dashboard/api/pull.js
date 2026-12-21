@@ -24,7 +24,7 @@ const GH = "https://api.github.com";
 const WORKFLOW = "pull.yml";
 const CITIES = new Set(["", "riyadh", "tabuk"]);
 const RADII = [1, 3, 5, 10];
-const FOODS = new Set(["", "بيتزا", "برقر", "شاورما", "بروستد", "قهوة", "حلويات", "سوشي", "مندي", "فطور", "آيس كريم"]);
+const FOODS = new Set(["", "بيتزا", "برقر", "لحم", "شاورما", "بروستد", "قهوة", "حلويات", "سوشي", "مندي", "فطور", "آيس كريم"]);
 const FIELDS = new Set(["city", "food", "restaurant", "lat", "lon", "radius_km"]);
 const MAX_BODY = 2000;
 

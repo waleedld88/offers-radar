@@ -102,3 +102,34 @@ def test_pull_summary_counts_the_searched_restaurant():
     assert "عرض واحد من مطاعم ثانية (دومينوز)" in body
     assert summary([], None).startswith("دوّرت وما لقيت")
     assert summary(fresh, None) == "لقيت عرضين جديد: بيتزا هت، دومينوز"
+
+
+def test_food_sentence_is_a_food_not_a_restaurant():
+    from pipeline.foodwords import understand
+    assert understand("مطاعم لحم بالرياض") == {"kind": "food", "subject": "لحم", "city": "riyadh"}
+    assert understand("عروض لحوم في تبوك") == {"kind": "food", "subject": "لحم", "city": "tabuk"}
+    assert understand("بيتزا")["kind"] == "food"
+    assert understand("سيجنتشر") == {"kind": "restaurant", "subject": "سيجنتشر", "city": ""}
+    assert understand("مطعم البيك بالرياض") == {"kind": "restaurant", "subject": "البيك", "city": "riyadh"}
+
+
+def test_meat_search_fans_out_to_meat_dishes():
+    from pipeline.pull import prepare
+    state = {}
+    focus, _, _ = prepare({"restaurant": "مطاعم لحم بالرياض"}, state)
+    assert state["food"] == "لحم" and "followed" not in state   # not followed as a restaurant name
+    assert "عروض برجر لحم الرياض" in focus and "عروض مشاوي الرياض" in focus and "عروض كبسة لحم الرياض" in focus
+    assert not any("مطاعم لحم بالرياض" in q for q in focus)
+
+
+def test_meat_summary_counts_only_meat_offers():
+    from pipeline.foodwords import is_food_offer
+    from pipeline.pull import summary
+    beef = {"restaurant_label": "الرومانسية", "description_ar": "خصم 30% على كبسة لحم"}
+    grill = {"restaurant_label": "شاورمر", "description_ar": "كباب بـ 15 ريال"}
+    chicken_burger = {"restaurant_label": "هرفي", "description_ar": "برجر دجاج بـ 10"}
+    assert is_food_offer(beef, "لحم") and is_food_offer(grill, "لحم") and not is_food_offer(chicken_burger, "لحم")
+    body = summary([beef, grill, chicken_burger], None, "لحم")
+    assert body.startswith("لقيت عرضين فيها لحم: الرومانسية، شاورمر.")
+    assert "عرض واحد ثانية (هرفي)" in body
+    assert summary([], None, "لحم").startswith("ما لقيت عروض جديدة فيها لحم")
