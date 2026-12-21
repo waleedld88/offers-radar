@@ -28,9 +28,14 @@ SUPABASE_SERVICE_KEY = env("SUPABASE_SERVICE_KEY")
 
 GEMINI_API_KEY = env("GEMINI_API_KEY")
 # Model names change often; check the free ones at https://ai.google.dev/gemini-api/docs/models
-GEMINI_MODEL = env("GEMINI_MODEL", "gemini-2.5-flash")
-GEMINI_RPM = int(env("GEMINI_RPM", "8"))           # stay under the free per-minute limit
-GEMINI_MAX_PER_RUN = int(env("GEMINI_MAX_PER_RUN", "40"))
+# Tried in order: a model that is busy (503) or out of free quota (429) hands over to the next, and each
+# model has its own free daily quota. Lite first: same results on our posts (tested 2026-12-21), more room.
+GEMINI_MODELS = [m.strip() for m in env("GEMINI_MODELS", "gemini-3.5-flash-lite,gemini-2.5-flash-lite,gemini-2.5-flash").split(",") if m.strip()]
+if env("GEMINI_MODEL") and env("GEMINI_MODEL") not in GEMINI_MODELS:   # old single-model setting: last resort
+    GEMINI_MODELS.append(env("GEMINI_MODEL"))
+GEMINI_MODEL = GEMINI_MODELS[0]
+GEMINI_RPM = int(env("GEMINI_RPM", "12"))          # stay under the free per-minute limit
+GEMINI_MAX_PER_RUN = int(env("GEMINI_MAX_PER_RUN", "100"))
 
 SEARCH_PROVIDER = env("SEARCH_PROVIDER", "")         # 'brave' | 'tavily' | '' (off)
 SEARCH_API_KEY = env("SEARCH_API_KEY")

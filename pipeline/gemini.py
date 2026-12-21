@@ -192,23 +192,37 @@ SAME_SCHEMA = {
 }
 
 
+_spent: set[str] = set()   # models out of free quota in this run
+
+
 def _generate(contents: list, schema: dict) -> dict:
-    _limiter.wait()
-    try:
-        resp = client().models.generate_content(
-            model=config.GEMINI_MODEL, contents=contents,
-            config=types.GenerateContentConfig(response_mime_type="application/json",
-                                               response_schema=schema, temperature=0.1))
-    except errors.APIError as exc:
-        if exc.code == 429:
-            raise QuotaExhausted(str(exc)) from exc
-        if exc.code in RETRYABLE_SERVICE_CODES:
-            raise ServiceUnavailable(f"{exc.code}: {exc}") from exc
-        raise
-    global calls
-    calls += 1
-    db.bump_usage("gemini")
-    return json.loads(resp.text)
+    """Ask the first model that answers. Busy (503) → next model now; out of quota (429) → skip it for the
+    rest of this run. Only when every model fails does the run stop and leave items for later."""
+    busy = False
+    for model in [m for m in config.GEMINI_MODELS if m not in _spent]:
+        _limiter.wait()
+        try:
+            resp = client().models.generate_content(
+                model=model, contents=contents,
+                config=types.GenerateContentConfig(response_mime_type="application/json",
+                                                   response_schema=schema, temperature=0.1))
+        except errors.APIError as exc:
+            if exc.code == 429:
+                _spent.add(model)
+                continue
+            if exc.code in RETRYABLE_SERVICE_CODES:
+                if exc.code in (401, 403):   # bad key: no other model will work either
+                    raise ServiceUnavailable(f"{exc.code}: {exc}") from exc
+                busy = True
+                continue
+            raise
+        global calls
+        calls += 1
+        db.bump_usage("gemini")
+        return json.loads(resp.text)
+    if busy:
+        raise ServiceUnavailable("503: every Gemini model is busy")
+    raise QuotaExhausted("429: every Gemini model is out of free quota")
 
 
 def _image_parts(urls: list[str]) -> list:

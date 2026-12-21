@@ -167,3 +167,33 @@ def test_process_keeps_items_pending_when_ai_missing_or_down(monkeypatch):
     process.run(stats2)
     assert [i["id"] for i in released] == [1, 2]
     assert any("unavailable" in n for n in stats2.notes)
+
+
+def test_gemini_falls_back_to_the_next_model(monkeypatch):
+    from google.genai import errors
+    from pipeline import gemini
+    tried = []
+
+    class Resp:
+        text = '{"ok": true}'
+
+    class Models:
+        def generate_content(self, model, contents, config):
+            tried.append(model)
+            if model == "a":
+                raise errors.APIError(503, {"error": {"message": "busy"}})
+            if model == "b":
+                raise errors.APIError(429, {"error": {"message": "quota"}})
+            return Resp()
+
+    class Client:
+        models = Models()
+
+    monkeypatch.setattr(gemini.config, "GEMINI_MODELS", ["a", "b", "c"])
+    monkeypatch.setattr(gemini, "client", lambda: Client())
+    monkeypatch.setattr(gemini._limiter, "wait", lambda: None)
+    monkeypatch.setattr(gemini.db, "bump_usage", lambda *a: None)
+    monkeypatch.setattr(gemini, "_spent", set())
+    assert gemini._generate(["x"], {}) == {"ok": True} and tried == ["a", "b", "c"]
+    tried.clear()
+    assert gemini._generate(["x"], {}) == {"ok": True} and tried == ["a", "c"]   # b out of quota: skipped
