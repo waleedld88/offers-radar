@@ -47,6 +47,12 @@ def focus_queries(choice: dict) -> list[str]:
     if food and not clean_term(choice.get("restaurant")):   # a food: search its dishes ("لحم" → kabsa, grills…)
         from pipeline.foodwords import dishes
         return [" ".join(f"عروض {d} {city}".split()) for d in dishes(food)] + [" ".join(f"خصم {food} {city}".split())]
+    topic = clean_term(choice.get("topic"))
+    if topic and not clean_term(choice.get("restaurant")):   # a category: its word, plus how people say it
+        from pipeline.categories import CATEGORIES
+        words = [topic] + [w for w in CATEGORIES.get(choice.get("category"), ("", "", []))[2] if w != topic][:3]
+        return ([" ".join(f"عروض {w} {city}".split()) for w in words]
+                + [" ".join(f"خصم {topic} {city}".split()), f"كود خصم {topic}"])
     subject = clean_term(choice.get("restaurant")) or food
     if subject:
         return [" ".join(f"{w} {subject} {city}".split()) for w in ("عروض", "خصم")] + [f"كود خصم {subject}"]
@@ -120,6 +126,9 @@ def prepare(choice: dict, state: dict) -> tuple[list[str], list[str], list[str]]
     meant = understand(choice.get("restaurant"))
     if meant["kind"] == "food":
         choice.update(restaurant="", food=meant["subject"])
+    elif meant["kind"] == "category":   # a whole category: search it, never follow it as a name
+        choice.update(restaurant="", topic=meant["subject"], category=meant["category"])
+        state["topic"], state["category"] = meant["subject"], meant["category"]
     elif meant["kind"] == "restaurant":
         choice["restaurant"] = meant["subject"]
     if meant["city"] and not choice.get("city"):
@@ -169,7 +178,7 @@ def env_line(name: str, value) -> str:
 
 def new_offers_since(started_at: str) -> list[dict]:
     from common import db
-    return (db.client().table("offers").select("id,restaurant_label,description_ar,items")
+    return (db.client().table("offers").select("id,restaurant_label,description_ar,items,category")
             .gte("first_seen_at", started_at).eq("hidden", False).order("id").execute().data or [])
 
 
@@ -179,7 +188,8 @@ def finish(started_at: str, state: dict | None = None) -> str:
     state = state or {}
     if not started_at:   # prepare failed before it could note the start: look at the last half hour
         started_at = datetime.fromtimestamp(datetime.now(timezone.utc).timestamp() - 1800, timezone.utc).isoformat()
-    body = summary(new_offers_since(started_at), state.get("followed"), state.get("food"))
+    body = summary(new_offers_since(started_at), state.get("followed"), state.get("food"),
+                   state.get("topic"), state.get("category"))
     db.client().table("notifications").insert({"kind": "system", "title": "خلص التدوير ✓", "body": body}).execute()
     return body
 
@@ -201,16 +211,22 @@ def is_about(offer: dict, name: str) -> bool:
     return len(key) >= 5 and key in skeleton(offer.get("description_ar"))
 
 
-def summary(fresh: list[dict], followed: str | None = None, food: str | None = None) -> str:
+def summary(fresh: list[dict], followed: str | None = None, food: str | None = None,
+            topic: str | None = None, category: str | None = None) -> str:
     """The 🔔 line after a pull. A restaurant search never counts other restaurants' offers as its own:
     the page is filtered to that restaurant, so "found 3" with nothing on screen would look broken."""
     names = lambda rows: "، ".join(dict.fromkeys(o["restaurant_label"] for o in rows))[:180]   # noqa: E731
-    if food and not followed:
+    if (food or (topic and category)) and not followed:
         from pipeline.foodwords import is_food_offer
-        mine = [o for o in fresh if is_food_offer(o, food)]
+        if food:
+            mine = [o for o in fresh if is_food_offer(o, food)]
+            where = f"فيها {food}"
+        else:
+            mine = [o for o in fresh if o.get("category") == category]
+            where = f"في «{topic}»"
         others = [o for o in fresh if o not in mine]
-        body = (f"لقيت {count_ar(len(mine))} فيها {food}: {names(mine)}." if mine
-                else f"ما لقيت عروض جديدة فيها {food} الحين. اللي عندك من قبل تلقاه بالقائمة.")
+        body = (f"لقيت {count_ar(len(mine))} {where}: {names(mine)}." if mine
+                else f"ما لقيت عروض جديدة {where} الحين. اللي عندك من قبل تلقاه بالقائمة.")
         if others:
             body += f" ولقيت بالطريق {count_ar(len(others))} ثانية ({names(others)}): شيل البحث عشان تشوفها."
         return body
@@ -226,7 +242,7 @@ def summary(fresh: list[dict], followed: str | None = None, food: str | None = N
         body = (f"ما لقيت عروض لـ«{followed}» الحين. صار في قائمة المتابعة، "
                 "وأول ما ينزل له عرض يوصلك تنبيه.")
     if others:
-        body += f" ولقيت بالطريق {count_ar(len(others))} من مطاعم ثانية ({names(others)}): شيل البحث عشان تشوفها."
+        body += f" ولقيت بالطريق {count_ar(len(others))} من أماكن ثانية ({names(others)}): شيل البحث عشان تشوفها."
     return body
 
 
@@ -268,11 +284,12 @@ def main() -> None:
         state: dict = {}
         focus, sites, errors = prepare(choice, state)
         if ci:
-            for v in [*focus, *sites, state.get("followed"), state.get("food")] + [n.split(" (")[0] for n in (state.get("nearby") or {}).get("nearest", [])]:
+            for v in [*focus, *sites, state.get("followed"), state.get("food"), state.get("topic")] + [n.split(" (")[0] for n in (state.get("nearby") or {}).get("nearest", [])]:
                 if v:
                     print(f"::add-mask::{v}")
         values = {"RADAR_FOCUS": "|".join(focus), "RADAR_SITES": "|".join(sites),
                   "RADAR_FOLLOWED": state.get("followed") or "", "RADAR_FOOD": state.get("food") or "",
+                  "RADAR_TOPIC": state.get("topic") or "", "RADAR_CATEGORY": state.get("category") or "",
                   "RADAR_STARTED": datetime.now(timezone.utc).isoformat()}
         out = os.environ.get("GITHUB_ENV")
         if out:
@@ -283,7 +300,8 @@ def main() -> None:
               + (f", problems: {len(errors)}" if errors else ""))
     elif cmd == "finish":
         started = sys.argv[2] if len(sys.argv) > 2 else os.environ.get("RADAR_STARTED", "")
-        body = finish(started, {"followed": os.environ.get("RADAR_FOLLOWED"), "food": os.environ.get("RADAR_FOOD")})
+        body = finish(started, {"followed": os.environ.get("RADAR_FOLLOWED"), "food": os.environ.get("RADAR_FOOD"),
+                                "topic": os.environ.get("RADAR_TOPIC"), "category": os.environ.get("RADAR_CATEGORY")})
         print("finished, notification written" if os.environ.get("GITHUB_ACTIONS") else body)
     else:
         raise SystemExit("usage: python -m pipeline.pull prepare '<json>' | finish <started_at>")

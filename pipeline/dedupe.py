@@ -1,4 +1,5 @@
 """Merge the same offer seen on several platforms into one card. Never deletes anything."""
+import re
 from datetime import datetime, timedelta, timezone
 
 from common import db
@@ -6,7 +7,8 @@ from pipeline import gemini
 
 WINDOW = timedelta(days=14)
 COMPARE_FIELDS = ("id", "description_ar", "offer_type", "price_before", "price_after", "discount_percent",
-                  "discount_amount", "max_discount", "min_order", "promo_code", "channel", "ends_on", "city")
+                  "discount_amount", "max_discount", "min_order", "promo_code", "channel", "ends_on", "city",
+                  "items")
 
 
 def _num(x) -> str:
@@ -31,6 +33,9 @@ def fingerprint(offer: dict, restaurant_id: int | None) -> str | None:
         parts.append("new")      # "50% first order" ≠ "50% on all orders"
     if offer.get("payment_method"):
         parts.append(offer["payment_method"])   # "20% with Alrajhi" ≠ "20% with STC Bank"
+    if offer.get("category") not in (None, "restaurants", "cafes", "delivery") and offer.get("items"):
+        # one shop, many products at the same price (Amazon, Jarir…): the product tells them apart
+        parts.append(re.sub(r"\W+", "", str(offer["items"][0]).lower())[:30])
     return "|".join(parts)
 
 

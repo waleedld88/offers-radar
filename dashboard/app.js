@@ -38,6 +38,30 @@ const FOODS = [
   ["بيتزا", "🍕"], ["برقر", "🍔"], ["لحم", "🥩"], ["شاورما", "🌯"], ["بروستد", "🍗"], ["قهوة", "☕"],
   ["حلويات", "🍩"], ["سوشي", "🍣"], ["مندي", "🍚"], ["فطور", "🥞"], ["آيس كريم", "🍦"],
 ];
+// What an offer is for: same ids and words as pipeline/categories.py.
+const CATS = [
+  ["restaurants", "مطاعم", "🍽️", ["مطعم", "مطاعم", "اكل", "وجبه", "وجبات"]],
+  ["cafes", "كافيهات وحلا", "☕", ["كافيه", "كافيهات", "كوفي", "قهوه", "حلا", "حلويات", "مخبز", "مخابز", "كيك", "دونات"]],
+  ["delivery", "تطبيقات التوصيل", "🛵", ["توصيل", "جاهز", "هنقرستيشن", "كيتا", "مرسول", "تويو", "ذا شفز"]],
+  ["groceries", "سوبرماركت وأسواق", "🛒", ["سوبرماركت", "هايبر", "اسواق", "سوق", "بقاله", "مقاضي", "تموينات", "بنده", "العثيم", "الدانوب", "كارفور", "التميمي", "لولو", "نستو"]],
+  ["cinema", "سينما وأفلام", "🎬", ["سينما", "سينمات", "فيلم", "افلام", "فلم", "موفي", "فوكس", "ڤوكس", "امباير", "تذاكر سينما", "cinema", "movie", "movies", "film"]],
+  ["streaming", "مسلسلات واشتراكات", "📺", ["مسلسل", "مسلسلات", "اشتراك", "اشتراكات", "نتفلكس", "شاهد", "ستارزبلاي", "ديزني", "يوتيوب", "سبوتيفاي", "netflix", "shahid", "spotify"]],
+  ["events", "فعاليات وترفيه", "🎟️", ["فعاليه", "فعاليات", "حفله", "حفلات", "مهرجان", "موسم الرياض", "ملاهي", "ترفيه", "تذاكر", "مسرحيه", "معرض", "بوليفارد", "events"]],
+  ["electronics", "جوالات وإلكترونيات", "📱", ["جوال", "جوالات", "ايفون", "سامسونج", "لابتوب", "الكترونيات", "شاشه", "سماعه", "سماعات", "بلايستيشن", "جرير", "اكسترا", "iphone", "laptop"]],
+  ["fashion", "أزياء وعطور وتجميل", "👗", ["ملابس", "ازياء", "موضه", "عطر", "عطور", "تجميل", "مكياج", "احذيه", "ساعات", "شنط", "عبايات"]],
+  ["home", "بيت وأثاث", "🛋️", ["اثاث", "مفروشات", "اواني", "اجهزه منزليه", "سجاد", "مطبخ", "ديكور"]],
+  ["travel", "سفر وفنادق", "✈️", ["سفر", "طيران", "فندق", "فنادق", "منتجع", "رحلات", "تذاكر طيران", "حجز"]],
+  ["telecom", "اتصالات وإنترنت", "📶", ["باقه", "باقات", "انترنت", "شريحه", "stc", "موبايلي", "زين", "سلام"]],
+  ["cars", "سيارات وخدمات", "🚗", ["سياره", "سيارات", "كفرات", "صيانه سيارات", "زيت", "غسيل سيارات"]],
+  ["health", "صحة ولياقة", "💪", ["نادي", "اندية", "جيم", "لياقه", "عياده", "عيادات", "بصريات", "اسنان", "صيدليه"]],
+  ["kids", "أطفال وألعاب", "🧸", ["اطفال", "العاب اطفال", "العاب", "دمى", "قرطاسيه"]],
+  ["other", "أخرى", "🏷️", []],
+];
+const CAT = Object.fromEntries(CATS.map(([id, label, emoji]) => [id, { label, emoji }]));
+const FOOD_CATS = new Set(["restaurants", "cafes", "delivery"]);
+const catOf = (o) => o.category || "restaurants";
+// «افلام», «سوبرماركت»: a whole category, so search by its words (never as one shop's name)
+const isCategoryWord = (q) => { const k = normAr(q); return CATS.some(([, l, , w]) => normAr(l) === k || w.some((x) => normAr(x) === k)); };
 const CARDS = { alrajhi: "الراجحي", snb: "الأهلي", riyad_bank: "بنك الرياض", sab: "ساب", anb: "العربي",
   alinma: "الإنماء", albilad: "البلاد", stc_bank: "STC Bank", urpay: "urpay", mokafaa: "مكافأة",
   qitaf: "قطاف", tamara: "تمارا", tabby: "تابي", mada: "مدى", visa: "فيزا", mastercard: "ماستركارد", apple_pay: "Apple Pay" };
@@ -48,7 +72,7 @@ const CITY = { riyadh: "الرياض", tabuk: "تبوك" };
 const ALL_BUDGET = 100000;
 const state = {
   budget: null,
-  query: "", city: "", near: null, onlyFav: false,
+  query: "", city: "", near: null, onlyFav: false, cat: "",
   owner: false, settings: {}, offers: [], unclear: [],
   pulling: false,   // a search is running now: an empty list means "not yet", not "nothing"
 };
@@ -78,8 +102,9 @@ function tagsFor(o) {
   // Printed like the notes at the foot of a receipt: one icon + short label, no boxes.
   const t = [];
   if (o.new_today) t.push(["جديد اليوم", "", "new"]);
+  if (!state.cat && !FOOD_CATS.has(catOf(o)) && CAT[catOf(o)]) t.push([`${CAT[catOf(o)].emoji} ${CAT[catOf(o)].label}`, "", "cat"]);
   if (o.new_users_only) t.push(["لأول طلب فقط", "user"]);
-  if (!DELIVERY[o.channel] && (o.app_only || o.channel === "restaurant_app")) t.push(["من تطبيق المطعم", "phone"]);
+  if (!DELIVERY[o.channel] && (o.app_only || o.channel === "restaurant_app")) t.push([FOOD_CATS.has(catOf(o)) ? "من تطبيق المطعم" : "من تطبيقهم", "phone"]);
   else if (o.channel === "in_store") t.push(["في الفرع فقط", "bag"]);
   // delivery apps (jahez, keeta…) are named on the order button, so no label here
   if (o.payment_method) t.push([`بطاقة ${CARDS[o.payment_method] || o.payment_method}`, "card"]);
@@ -145,7 +170,7 @@ function titleFor(o) {
   const app = DELIVERY[o.channel];
   const unknown = !n || /غير معروف|unknown/i.test(n);
   if (app && (unknown || normAr(n) === normAr(app[0]))) return `كل المطاعم على ${app[0]}`;
-  return unknown ? "مطعم" : n;
+  return unknown ? (FOOD_CATS.has(catOf(o)) ? "مطعم" : CAT[catOf(o)]?.label || "عرض") : n;
 }
 
 function orderAction(o) {
@@ -224,7 +249,8 @@ function countLabel(n) {
   return `<span class="hl">${n}</span> ${n <= 10 ? "عروض" : "عرض"}`;
 }
 // A chain-wide offer (city unknown) runs in every city, so a city filter keeps it.
-const keep = (o) => !o.expired && (!state.city || o.city === state.city || !o.city || o.city === "unknown") && (!state.onlyFav || o.is_favorite);
+const keep = (o) => !o.expired && (!state.city || o.city === state.city || !o.city || o.city === "unknown")
+  && (!state.onlyFav || o.is_favorite) && (!state.cat || catOf(o) === state.cat);
 
 // Spelling-proof restaurant key (same idea as pipeline/textnorm.skeleton): "برجر كينج" = "برقر كنج".
 const SKEL = { "ا": "", "و": "", "ي": "", "ى": "", "ء": "", "ئ": "", "ؤ": "", "ق": "ج", "غ": "ج", "گ": "ج", "ة": "ه" };
@@ -235,7 +261,7 @@ function skel(s) {
 // The search names a restaurant (not a food)? → the offers of that restaurant only.
 function restaurantHits(q, offers) {
   const k = skel(q);
-  if (k.length < 3 || FOODS.some(([w]) => w === q)) return null;
+  if (k.length < 3 || FOODS.some(([w]) => w === q) || isCategoryWord(q)) return null;
   const hit = (o) => {
     const n = skel(o.restaurant_name);
     return n && (n.includes(k) || (k.includes(n) && n.length >= 3)) || (k.length >= 5 && skel(o.search_text).includes(k));
@@ -292,6 +318,8 @@ function emptyHtml() {
     hasB ? `ما لقيت "${esc(state.query)}" بهالميزانية` : `ما لقيت "${esc(state.query)}" الحين`,
     hasB ? "جرّب ترفع الميزانية أو تشيل الفلتر." : "جرّب تشيل الفلتر أو تبحث بكلمة ثانية.");
   if (state.onlyFav) return box("ما فيه عروض من مفضلتك الحين", "أول ما ينزل عرض يوصلك تنبيه.");
+  if (state.cat) return box(`ما فيه عروض في ${CAT[state.cat].label} الحين`,
+    hasB ? "جرّب ترفع الميزانية، أو اضغط «دوّر الحين» وأدوّر لك فيها." : "اضغط «دوّر الحين» وأدوّر لك فيها الحين.");
   return box(
     hasB ? "ما فيه عروض بهالميزانية الحين" : "ما فيه عروض الحين",
     hasB ? "الأداة تدوّر كل ربع ساعة. ارفع الميزانية أو ارجع بعدين." : "الأداة تدوّر كل ربع ساعة. ارجع بعدين.");
@@ -316,7 +344,7 @@ function setBudget(v, reload = true) {
     if (reload) reloadSoon();
     return;
   }
-  v = Math.max(1, Math.min(1000, Math.round(Number(v))));
+  v = Math.max(1, Math.min(100000, Math.round(Number(v))));
   state.budget = v;
   $("#budget").value = v;
   $("#budgetUnit").hidden = false;
@@ -334,11 +362,28 @@ $("#budgetRange").addEventListener("input", (e) => {
 $("#budget").addEventListener("change", (e) => setBudget(e.target.value === "" ? null : e.target.value));
 $("#budgetClear").addEventListener("click", () => { setBudget(null, false); loadOffers(); });
 
+// Categories: الكل, مطاعم, سينما… The food chips only make sense for food.
+$("#cats").innerHTML = [["", "الكل", "✨"], ...CATS.filter(([id]) => id !== "other")]
+  .map(([id, label, emoji]) => `<button class="chip cat ${id ? "" : "on"}" data-cat="${id}" aria-pressed="${!id}"><span aria-hidden="true">${emoji}</span>${label}</button>`).join("");
+$("#cats").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-cat]"); if (!b) return;
+  setCat(b.dataset.cat);
+  loadOffers();
+});
+function setCat(id) {
+  state.cat = id;
+  document.querySelectorAll("#cats .chip").forEach((c) => { const on = c.dataset.cat === id; c.classList.toggle("on", on); c.setAttribute("aria-pressed", on); });
+  const food = !id || FOOD_CATS.has(id);
+  $("#chips").hidden = !food;
+  if (!food && FOODS.some(([w]) => w === state.query)) { $("#query").value = ""; state.query = ""; document.querySelectorAll("#chips .chip").forEach((c) => c.classList.remove("on")); }
+  $("#query").placeholder = id ? `دوّر في ${CAT[id].label}…` : "وش تدوّر عليه؟ بيتزا، أفلام، ايفون، سوبرماركت…";
+}
+
 $("#chips").innerHTML = FOODS.map(([w]) => `<button class="chip" data-food="${w}">${w}</button>`).join("");
 $("#chips").addEventListener("click", (e) => {
   const b = e.target.closest("[data-food]"); if (!b) return;
   const on = !b.classList.contains("on");
-  document.querySelectorAll(".chip").forEach((c) => c.classList.remove("on"));
+  document.querySelectorAll("#chips .chip").forEach((c) => c.classList.remove("on"));
   b.classList.toggle("on", on);
   $("#query").value = on ? b.dataset.food : "";
   state.query = $("#query").value; loadOffers();
@@ -717,6 +762,8 @@ refreshBtn.addEventListener("click", async () => {
     const { data: { session } } = await sb.auth.getSession();
     if (!session) { toast("سجّل دخول أول عشان تدوّر"); openMenu(); return; }
   }
+  // looking at a category (سينما وأفلام…): search that, unless you typed something yourself
+  if (state.cat && !FOOD_CATS.has(state.cat) && !$("#pullRest").value.trim()) $("#pullRest").value = state.query || CAT[state.cat].label;
   openSheet("#pullPanel");
 });
 

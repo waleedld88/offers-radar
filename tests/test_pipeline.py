@@ -62,9 +62,19 @@ def test_alert_message_first_order_app():
     msg = format_message(o, 28.57, 20.0)
     assert "لأول طلب فقط" in msg and "من تطبيق المطعم فقط" in msg and "عن طريق" not in msg
     post = "حمل تطبيق كودو واحصل على خصم أول طلب"
-    assert prefilter.check(post, "rss", False) == "prefilter_no_food_words"   # unknown restaurant name
+    assert prefilter.check(post, "rss", False) is None                          # a discount: any kind counts
     assert prefilter.check(post, "rss", False, {"كودو", "kudu"}) is None       # known restaurant → keep
-    assert prefilter.check("خصم 20% على باقات الجوال", "rss", False, {"كودو"}) == "prefilter_no_food_words"
+    assert prefilter.check("خصم 20% على باقات الجوال", "rss", False, {"كودو"}) is None   # telecom offer: keep
+
+
+def test_prefilter_any_category():
+    keep = ["عرض موفي سينما تذكرتين بـ 50 ريال", "عروض هايبر بنده لفترة محدودة", "ايفون 17 برو بخصم 15%",
+            "اشتراك شاهد 3 شهور بسعر شهر", "عرض مطاعم ونديز"]
+    for t in keep:
+        assert prefilter.check(t, "rss", False) is None, t
+    assert prefilter.check("عرض مسرحية الكبيرة أول في موسم الرياض", "rss", False) == "prefilter_weak_offer"
+    assert prefilter.check("بنك يعلن عرض تمويل عقاري للموظفين", "rss", False) == "prefilter_not_consumer"
+    assert prefilter.check("مناقصة نقل أمتعة الحجاج عروض الشركات", "rss", False) == "prefilter_not_consumer"
 
 
 def test_price_clear():

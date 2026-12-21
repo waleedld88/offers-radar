@@ -32,7 +32,9 @@ FOODS = {"بيتزا", "برقر", "برجر", "شاورما", "بروستد", "
 
 
 def understand(text: str | None) -> dict:
-    """{"kind": "food" | "restaurant" | "", "subject": the food group or name, "city": "riyadh"|"tabuk"|""}."""
+    """{"kind": "food" | "category" | "restaurant" | "", "subject": the food group, category word or name,
+    "city": "riyadh"|"tabuk"|"", and for a category "category": its id}.
+    "restaurant" means any named thing: a restaurant, shop, brand, product or movie («ايفون 17», «فيلم افاتار»)."""
     words, city = [], ""
     for w in norm_text(text).split():
         if w in CITY_WORDS:
@@ -49,6 +51,14 @@ def understand(text: str | None) -> dict:
     if len(parts) > 1 and all(x in DISHES or x in FOODS for x in parts):
         main = "لحم" if "لحم" in parts else next((x for x in parts if x in DISHES), parts[0])
         return {"kind": "food", "subject": main, "city": city}
+    # a whole category («افلام», «سوبرماركت», «جوالات وإلكترونيات»): every word is a category word
+    from pipeline.categories import CATEGORIES, category_of_label, category_of_words
+    by_label = category_of_label(subject)
+    if by_label:   # the chip's own label: search its plainest word («سينما وأفلام» → سينما)
+        return {"kind": "category", "subject": CATEGORIES[by_label][2][0], "city": city, "category": by_label}
+    cats = {category_of_words(w) for w in parts}
+    if subject and None not in cats and len(cats) == 1:
+        return {"kind": "category", "subject": subject, "city": city, "category": cats.pop()}
     return {"kind": "restaurant" if subject else "", "subject": subject, "city": city}
 
 

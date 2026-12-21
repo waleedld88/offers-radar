@@ -4,7 +4,8 @@ import re
 from pipeline.textnorm import name_key, norm_text
 
 OFFER = re.compile(
-    r"عرض|عروض|خصم|تخفيض|تخفيضات|مجان|مجانا|مجاني|كوبون|كود|افتتاح|بمناسبه|اول طلب|للعملاء الجدد|"
+    r"عرض|عروض|خصم|خصوم|تخفيض|تخفيضات|مجان|مجانا|مجاني|كوبون|كود|افتتاح|بمناسبه|اول طلب|للعملاء الجدد|"
+    r"بسعر|بدل|كاش ?باك|اشتر|"
     r"\bfirst order|\bnew users?\b|"
     r"\d\s*\+\s*\d|بـ?\s*\d+|\d+\s*(ريال|رس|ر\.س|sar|sr)|\d+\s*%|%\s*\d+|"
     r"\boffer|\bdiscount|\bdeal|\bpromo|\bcoupon|\bfree\b|\bopening|\bbogo|\b\d+\s*off\b")
@@ -14,6 +15,14 @@ FOOD = re.compile(
     r"جاهز|هنقرستيشن|كيتا|مرسول|تويو|ذا شفز|كريم فود|نون فود|"
     r"restaurant|meal|food|pizza|burger|shawarma|chicken|coffee|cafe|sushi|menu|delivery|combo|"
     r"\bjahez\b|\bhungerstation\b|\bkeeta\b|\bmrsool\b|\btoyou\b|\bthechefz\b|\bchefz\b|\bnoon food\b")
+# Offers on anything (not only food) need a clear deal word or number: "عرض" alone is also a show/screening.
+STRONG = re.compile(
+    r"خصم|خصوم|تخفيض|مجان|كوبون|كود|كاش ?باك|اشتر|1\s*\+\s*1|\d\s*\+\s*\d|بدل|بسعر|"
+    r"\d+\s*(ريال|رس|ر\.س|sar|sr)\b|\d+\s*%|%\s*\d+|"
+    r"\bdiscount|\bpromo|\bcoupon|\bcashback|\bfree\b|\bbogo|\b\d+\s*off\b|\bsale\b")
+# A title that is the offer itself: «عرض مطاعم ونديز», «عروض هايبر بنده» (offer-news sites).
+OFFER_TITLE = re.compile(r"^(عرض|عروض)\s+(?!مسرحي|فني|فنيه|اول|الاول|خاص للفيلم|ترويجي للفيلم)")
+NOT_FOR_PEOPLE = re.compile(r"مناقصه|تمويل عقاري|قرض|اكتتاب|سهم|اسهم|توظيف|وظيفه|وظائف")
 OUR_CITIES = re.compile(r"الرياض|رياض|تبوك|riyadh|tabuk")
 OTHER_CITIES = re.compile(
     r"جده|جدة|الدمام|الخبر|مكه|المدينه المنوره|الطائف|ابها|القصيم|بريده|حائل|جازان|نجران|الاحساء|"
@@ -48,6 +57,11 @@ def check(text: str | None, collector: str, has_media: bool, known_names: set[st
         return "other_city"
     if not OFFER.search(t):
         return "prefilter_no_offer_words"
-    if not FOOD.search(t) and not has_media and not mentions_known_restaurant(t, known_names or set()):
-        return "prefilter_no_food_words"
+    if FOOD.search(t) or mentions_known_restaurant(t, known_names or set()):
+        return None
+    # anything else: a real deal signal, and not finance/jobs news
+    if NOT_FOR_PEOPLE.search(t) and not STRONG.search(t):
+        return "prefilter_not_consumer"
+    if not STRONG.search(t) and not OFFER_TITLE.search(t) and not has_media:
+        return "prefilter_weak_offer"
     return None

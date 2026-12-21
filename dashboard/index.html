@@ -3,19 +3,19 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>رادار العروض | عروض وخصومات المطاعم في الرياض وتبوك اليوم</title>
-  <meta name="description" content="كل عروض المطاعم في الرياض وتبوك بمكان واحد: خصومات، كوبونات، عروض البنوك والبطاقات، وعروض قريبة منك. تتحدث كل ساعة من الأخبار والسوشال ومواقع المطاعم.">
+  <title>رادار العروض | عروض وخصومات الرياض وتبوك اليوم: مطاعم، سينما، أسواق، جوالات</title>
+  <meta name="description" content="كل عروض الرياض وتبوك بمكان واحد: مطاعم، سينما وأفلام، سوبرماركت، جوالات وإلكترونيات، أزياء، سفر وفنادق، واشتراكات. خصومات وكوبونات وعروض البطاقات، تتحدث كل ساعة.">
   <link rel="canonical" href="https://offers-radar-opal.vercel.app/">
   <meta name="robots" content="index, follow, max-image-preview:large">
   <meta property="og:type" content="website">
   <meta property="og:locale" content="ar_SA">
   <meta property="og:site_name" content="رادار العروض">
-  <meta property="og:title" content="رادار العروض: عروض المطاعم في الرياض وتبوك">
-  <meta property="og:description" content="خصومات وكوبونات وعروض البطاقات للمطاعم، تتحدث كل ساعة.">
+  <meta property="og:title" content="رادار العروض: كل عروض الرياض وتبوك">
+  <meta property="og:description" content="مطاعم، سينما، سوبرماركت، جوالات، سفر وأكثر: خصومات وكوبونات تتحدث كل ساعة.">
   <meta property="og:url" content="https://offers-radar-opal.vercel.app/">
   <meta property="og:image" content="https://offers-radar-opal.vercel.app/icon-512.png">
   <meta name="twitter:card" content="summary">
-  <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebSite","name":"رادار العروض","alternateName":"Offers Radar","url":"https://offers-radar-opal.vercel.app/","inLanguage":"ar","description":"عروض وخصومات المطاعم في الرياض وتبوك، تتحدث كل ساعة."}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebSite","name":"رادار العروض","alternateName":"Offers Radar","url":"https://offers-radar-opal.vercel.app/","inLanguage":"ar","description":"عروض وخصومات الرياض وتبوك: مطاعم، سينما، أسواق، جوالات، سفر وأكثر، تتحدث كل ساعة."}</script>
   <meta name="theme-color" content="#efe7d8" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#11111d" media="(prefers-color-scheme: dark)">
   <link rel="manifest" href="manifest.webmanifest">
@@ -83,14 +83,15 @@
           </div>
           <p class="hint" id="budgetHint">كل العروض ظاهرة — حرّك الشريط أو اكتب مبلغ إذا تبي تحدد ميزانية</p>
         </div>
-        <div class="budget-val"><input type="number" id="budget" min="1" max="1000" inputmode="numeric" placeholder="الكل"><span id="budgetUnit" hidden>ريال</span></div>
+        <div class="budget-val"><input type="number" id="budget" min="1" max="100000" inputmode="numeric" placeholder="الكل"><span id="budgetUnit" hidden>ريال</span></div>
       </div>
       <input type="range" id="budgetRange" min="0" max="150" step="5" value="0" aria-label="الميزانية بالريال">
     </div>
 
+    <div class="chips cats" id="cats" role="group" aria-label="نوع العرض"></div>
     <div class="search">
       <svg class="i" aria-hidden="true"><use href="#i-search"/></svg>
-      <input type="search" id="query" placeholder="وش تشتهي؟ بيتزا، برقر، قهوة…" autocomplete="off" aria-label="فلتر الأكل">
+      <input type="search" id="query" placeholder="وش تدوّر عليه؟ بيتزا، أفلام، ايفون، سوبرماركت…" autocomplete="off" aria-label="دوّر على أي شي">
     </div>
     <div class="chips" id="chips" role="group" aria-label="أنواع الأكل"></div>
 
@@ -196,9 +197,9 @@
     </div>
     <p class="field-label" id="pullFoodLabel">وش تشتهي؟ <small>(اختياري)</small></p>
     <div class="chips wrap" id="pullFoods" role="group" aria-labelledby="pullFoodLabel"></div>
-    <label class="field-label" for="pullRest">مطعم معيّن؟ <small>(اختياري)</small></label>
+    <label class="field-label" for="pullRest">تدوّر على شي معيّن؟ <small>(مطعم، منتج، فيلم، محل… اختياري)</small></label>
     <div class="search"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg>
-      <input type="search" id="pullRest" placeholder="مثلًا: بيتزا هت، سيجنتشر…" autocomplete="off" maxlength="40"></div>
+      <input type="search" id="pullRest" placeholder="مثلًا: بيتزا هت، ايفون 17، سينما، بنده…" autocomplete="off" maxlength="40"></div>
     <div class="sheet-foot"><button class="btn" id="pullGo"><svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg>دوّر الحين</button></div>
   </dialog>
 
@@ -208,7 +209,7 @@
     <p>ما نستخدم كوكيز تتبّع ولا نعرف مين أنت. نعدّ الزيارات بس. <a href="privacy.html">الخصوصية</a></p>
     <button class="btn" type="button">تمام</button>
   </aside>
-  <noscript><p class="hint">رادار العروض: عروض وخصومات المطاعم في الرياض وتبوك. شغّل JavaScript عشان تشوف العروض.</p></noscript>
+  <noscript><p class="hint">رادار العروض: عروض وخصومات الرياض وتبوك: مطاعم، سينما، أسواق وأكثر. شغّل JavaScript عشان تشوف العروض.</p></noscript>
 
   <script src="config.js"></script>
   <script type="module" src="app.js"></script>

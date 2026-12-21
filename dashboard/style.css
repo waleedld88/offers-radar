@@ -446,3 +446,9 @@ details.pw-box > summary { cursor: pointer; font-weight: 500; }
 /* a search is running: the empty box says "searching", with the same spinning arrow as the button */
 .empty.searching { border-style: solid; }
 @media (prefers-reduced-motion: no-preference) { .empty.searching > .i { animation: spin 1.2s linear infinite; } }
+
+/* categories row: الكل، مطاعم، سينما… (above the search) */
+.chips.cats { margin-bottom: .55rem; }
+.chip.cat { display: inline-flex; align-items: center; gap: .35rem; }
+.chip.cat span { font-size: 1.05em; line-height: 1; }
+.tag.cat { border: 1px solid var(--rule); padding: 0 .45rem; border-radius: 4px; color: var(--ink); }

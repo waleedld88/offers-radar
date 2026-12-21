@@ -7,12 +7,13 @@ from common import config, db
 from common.runs import RunStats
 from pipeline.textnorm import skeleton
 from pipeline import dedupe, gemini, prefilter, restaurants
+from pipeline.categories import IDS as CATEGORY_IDS
 
 log = logging.getLogger("radar")
 KEEP_CITIES = {"riyadh", "tabuk", "unknown"}
 OFFER_FIELDS = ("price_before", "price_after", "discount_percent", "discount_amount", "max_discount",
                 "min_order", "promo_code", "channel", "starts_on", "ends_on", "items", "food_tags",
-                "new_users_only", "app_only", "payment_method", "birthday_reward", "order_url")
+                "new_users_only", "app_only", "payment_method", "birthday_reward", "order_url", "category")
 
 
 def price_clear(o: dict) -> bool:
@@ -53,7 +54,8 @@ def save_offer(o: dict, item: dict) -> tuple[int, str]:
         row = {
             "restaurant_id": rid,
             "restaurant_label": o.get("restaurant_name_ar") or o.get("restaurant_name_en")
-                                or o.get("restaurant_handle") or "مطعم غير معروف",
+                                or o.get("restaurant_handle")
+                                or ("مطعم غير معروف" if o.get("category") in (None, "restaurants") else "غير معروف"),
             "city": o["city"], "description_ar": o["description_ar"], "offer_type": o["offer_type"],
             "confidence": o.get("confidence"), "price_clear": price_clear(o), "fingerprint": fp,
             "thumbnail_url": thumb, **{k: o.get(k) for k in OFFER_FIELDS if o.get(k) not in (None, [])},
@@ -163,6 +165,9 @@ def process_item(item: dict) -> None:
         return
     posted_on = (item.get("posted_at") or "")[:10] or None
     result = gemini.extract(item.get("text") or "", item.get("media_urls") or [], item["platform"], posted_on)
+    for o in result.get("offers") or []:
+        if o.get("category") not in CATEGORY_IDS:
+            o["category"] = "restaurants" if o.get("food_tags") else "other"
     offers = [o for o in result.get("offers") or [] if o.get("city") in KEEP_CITIES]
     if not result.get("is_restaurant_offer") or not offers:
         why = result.get("reject_reason") or ("other_city" if result.get("offers") else "not_offer")

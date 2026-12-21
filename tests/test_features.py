@@ -90,7 +90,7 @@ def test_pull_summary_does_not_claim_other_restaurants():
              {"restaurant_label": "برجر فيول", "description_ar": "هدية يوم الميلاد"}]
     body = summary(fresh, "سيجنتشر")
     assert body.startswith("ما لقيت عروض لـ«سيجنتشر»")
-    assert "3 عروض من مطاعم ثانية" in body and "برجر فيول، دومينوز" in body
+    assert "3 عروض من أماكن ثانية" in body and "برجر فيول، دومينوز" in body
 
 
 def test_pull_summary_counts_the_searched_restaurant():
@@ -99,7 +99,7 @@ def test_pull_summary_counts_the_searched_restaurant():
              {"restaurant_label": "دومينوز", "description_ar": "دبلها"}]
     body = summary(fresh, "بيتزا هت")
     assert body.startswith("لقيت عرض واحد لـ«بيتزا هت»")
-    assert "عرض واحد من مطاعم ثانية (دومينوز)" in body
+    assert "عرض واحد من أماكن ثانية (دومينوز)" in body
     assert summary([], None).startswith("دوّرت وما لقيت")
     assert summary(fresh, None) == "لقيت عرضين جديد: بيتزا هت، دومينوز"
 
@@ -142,3 +142,26 @@ def test_rice_and_meat_is_a_food_and_steak_is_a_word():
     assert not is_food_offer({"description_ar": "4 أكواب وستيكرات هدية"}, "لحم")
     assert is_food_offer({"description_ar": "ستيك لحم بـ 49"}, "لحم")
     assert is_food_offer({"restaurant_label": "مشويات الريف", "description_ar": "خصم 20%"}, "مشاوي")
+
+
+def test_category_searches_are_understood():
+    from pipeline.foodwords import understand
+    assert understand("عروض افلام بالرياض") == {"kind": "category", "subject": "افلام", "city": "riyadh",
+                                                "category": "cinema"}
+    assert understand("سوبرماركت")["category"] == "groceries"
+    assert understand("جوالات")["category"] == "electronics"
+    # a named product or movie is a thing to follow, not a whole category
+    assert understand("ايفون 17 برو")["kind"] == "restaurant"
+    assert understand("فيلم افاتار")["kind"] == "restaurant"
+
+
+def test_category_pull_searches_the_category_and_reports_it():
+    from pipeline.pull import prepare, summary
+    state = {}
+    focus, _, _ = prepare({"restaurant": "عروض افلام"}, state)
+    assert state["category"] == "cinema" and "followed" not in state
+    assert "عروض افلام" in focus and "عروض سينما" in focus
+    movie = {"restaurant_label": "موفي سينما", "description_ar": "تذكرتين بـ 50", "category": "cinema"}
+    pizza = {"restaurant_label": "دومينوز", "description_ar": "بيتزا بـ 20", "category": "restaurants"}
+    body = summary([movie, pizza], None, None, "افلام", "cinema")
+    assert body.startswith("لقيت عرض واحد في «افلام»: موفي سينما.") and "(دومينوز)" in body

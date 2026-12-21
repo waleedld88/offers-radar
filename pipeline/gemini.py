@@ -7,6 +7,7 @@ from google.genai import errors, types
 
 from common import config, db
 from common.retry import RateLimiter, safe_get
+from pipeline.categories import CATEGORIES, IDS as CATEGORY_IDS
 
 FOOD_TAGS = ["pizza", "burger", "shawarma", "broasted", "chicken", "coffee", "sushi", "pasta", "rice",
              "sandwich", "dessert", "breakfast", "juice", "grill", "seafood", "meat", "other"]
@@ -50,8 +51,11 @@ def _s(desc: str, enum: list[str] | None = None, nullable: bool = True) -> dict:
 OFFER_SCHEMA = {
     "type": "OBJECT",
     "properties": {
-        "restaurant_name_ar": _s("Restaurant name in Arabic, without words like مطعم"),
-        "restaurant_name_en": _s("Restaurant name in English/Latin letters if known"),
+        "category": _s("What the offer is for: " + ", ".join(f"{k} ({v[0]})" for k, v in CATEGORIES.items()),
+                       CATEGORY_IDS, False),
+        "restaurant_name_ar": _s("The business giving the offer, in Arabic, without words like مطعم/متجر "
+                                 "(restaurant, shop, cinema, app, brand: مايسترو بيتزا، جرير، موفي سينما، نتفلكس)"),
+        "restaurant_name_en": _s("The same business name in English/Latin letters if known"),
         "restaurant_handle": _s("Social media handle without @, if shown"),
         "city": _s("City where the offer applies", ["riyadh", "tabuk", "unknown", "other"], False),
         "description_ar": _s("Short offer description in Arabic, one sentence", nullable=False),
@@ -77,28 +81,35 @@ OFFER_SCHEMA = {
         "starts_on": _s("Start date YYYY-MM-DD if stated"),
         "ends_on": _s("End date YYYY-MM-DD if stated or clearly implied"),
         "items": {"type": "ARRAY", "items": {"type": "STRING"},
-                  "description": "Dishes/products named, each in Arabic and English"},
+                  "description": "Dishes, products, movies, shows, events or services named, each in Arabic "
+                                 "and English (\"آيفون 17 برو\", \"فيلم Avatar 3\", \"باقة سوا 50\")"},
         "food_tags": {"type": "ARRAY", "items": {"type": "STRING", "enum": FOOD_TAGS},
-                      "description": "All that apply. meat = any beef or lamb dish (برجر لحم، كبسة لحم، بخاري، مشاوي، ستيك), alongside its dish tag."},
+                      "description": "Food offers only (empty for anything else). All that apply. meat = any beef or lamb dish (برجر لحم، كبسة لحم، بخاري، مشاوي، ستيك), alongside its dish tag."},
         "confidence": {"type": "NUMBER", "description": "0-1, how sure the extraction is right"},
     },
-    "required": ["city", "description_ar", "offer_type", "items", "food_tags", "confidence"],
+    "required": ["category", "city", "description_ar", "offer_type", "items", "food_tags", "confidence"],
 }
 
 EXTRACT_SCHEMA = {
     "type": "OBJECT",
     "properties": {
-        "is_restaurant_offer": {"type": "BOOLEAN"},
-        "reject_reason": _s("If not an offer: not_offer, not_restaurant, ad_for_app_only, expired, other"),
+        "is_restaurant_offer": {"type": "BOOLEAN", "description": "true if the post holds at least one real "
+                                "consumer offer (any kind, not only food) that still runs"},
+        "reject_reason": _s("If not an offer: not_offer, not_consumer, ad_for_app_only, expired, other"),
         "offers": {"type": "ARRAY", "items": OFFER_SCHEMA},
     },
     "required": ["is_restaurant_offer", "offers"],
 }
 
-EXTRACT_PROMPT = """You read social media posts and news about restaurants in Saudi Arabia.
-Today is {today} (Asia/Riyadh). The post was published on {posted}. Decide if this is a restaurant/cafe
-food offer or discount that is STILL RUNNING today, and extract every distinct offer in it (a post with a
-deals menu can contain several).
+EXTRACT_PROMPT = """You read social media posts and news about offers and discounts in Saudi Arabia, for
+people in Riyadh and Tabuk. Offers on ANYTHING count: restaurants and cafes, delivery apps, supermarkets,
+cinemas and movie tickets, streaming and app subscriptions (Netflix, Shahid…), events and entertainment
+(Riyadh Season, concerts, theme parks), phones and electronics, fashion, perfume and beauty, furniture and
+home, travel and hotels, telecom packages, cars and car services, gyms and clinics, kids and toys.
+Today is {today} (Asia/Riyadh). The post was published on {posted}. Decide if it holds an offer or discount
+that is STILL RUNNING today, and extract every distinct offer in it (a deals list can contain several, even
+from different shops and categories: one offer each, each with its own category).
+Set category for each offer. A restaurant or food-delivery deal → restaurants / cafes / delivery.
 Dates: work out "بكرة", "اليوم", "الويكند", "هالأسبوع", "لمدة 3 أيام" from the PUBLISH date, not from today.
 Put the end date in ends_on whenever it is stated or implied. An offer that clearly ended before today →
 is_restaurant_offer false with reject_reason "expired".
@@ -122,13 +133,18 @@ Rules:
   if not limited to one city). For free-delivery codes, use offer_type free_item.
   If the post has a link to order, download the app or see the offer → order_url (copy it exactly).
 - city: riyadh or tabuk only if the post says so or the branch is clearly there; another city → other;
-  not stated → unknown. A chain's general offer with no city → unknown.
+  not stated → unknown. A chain's general offer with no city → unknown. Online shops, apps, subscriptions
+  and anything delivered across Saudi Arabia (Amazon, Noon, Netflix, STC…) → unknown.
+- Prices in another country's money (درهم، دينار، جنيه) → that's another country: city other.
   Saudi regions count as our cities: الوسطى / المنطقة الوسطى / منطقة الرياض → riyadh;
   الشمالية / المنطقة الشمالية / منطقة تبوك → tabuk. If the post lists several regions that include
   الوسطى or الشمالية (e.g. "الوسطى والشرقية والشمالية"), or says "جميع الفروع" / "كل المملكة" → unknown,
   never other. Use other ONLY when every place named is outside Riyadh and Tabuk.
 - Leave a field null when it isn't stated. Never guess prices.
-- Every offer must be a SPECIFIC deal: a named item or meal, a price, a percent, "1+1", a free item.
+- Every offer must be a SPECIFIC deal: a named item, product, meal, ticket or package, a price, a
+  percent, "1+1", a free item. A shop's product sold at a stated price below its usual price, or with a
+  coupon, is an offer (price_before = old price, price_after = new price). A plain price list with no deal
+  is not.
   Never make an offer out of vague text like "عروض متنوعة", "عروض خاصة", "حمّل التطبيق واستفد من العروض",
   a loyalty/points programme, or a plain menu item with no deal. If that's all there is → not an offer.
 - A restaurant's OFFICIAL OFFERS PAGE (text starts with "الصفحة الرسمية لعروض") lists deals by name, often
@@ -144,7 +160,10 @@ Rules:
 - MEMBERS-ONLY offers: cards with a lock 🔒, or a rewards/loyalty page ("rewards", "مكافآت", "سجّل وخذ أقوى
   العروض", "للأعضاء") → the deal needs a free account: set app_only true and end description_ar with
   " (للمسجلين في تطبيق المطعم)". These are real offers: keep them.
-- Not a food offer (news article, job ad, generic ad, review without an offer) → is_restaurant_offer false.
+- "عرض" also means a show/screening ("عروض مسرحية", "العرض الأول للفيلم"): that alone is not an offer.
+  Ticket discounts, free entry, "2 تذاكر بسعر 1" for a movie, play or event ARE offers (category cinema/events).
+- Not an offer (news article, job ad, generic ad, review, business news, an offer for companies not
+  people, a loan/financing ad, a scam warning) → is_restaurant_offer false.
 - Write description_ar in Arabic.
 
 Source platform: {platform}
@@ -152,7 +171,7 @@ Post text:
 {text}
 """
 
-SAME_PROMPT = """Two or more posts about the same restaurant. Decide whether the NEW offer is the same
+SAME_PROMPT = """Two or more posts about the same business (restaurant, shop, cinema, app…). Decide whether the NEW offer is the same
 real-world offer as one of the EXISTING ones (same deal, maybe worded differently or posted on another
 platform), or a different offer. Answer "unsure" when you can't tell.
 
