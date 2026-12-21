@@ -207,7 +207,7 @@ def _generate(contents: list, schema: dict) -> dict:
                 config=types.GenerateContentConfig(response_mime_type="application/json",
                                                    response_schema=schema, temperature=0.1))
         except errors.APIError as exc:
-            if exc.code == 429:
+            if exc.code in (404, 429):   # out of free quota, or a retired model: skip it for this run
                 _spent.add(model)
                 continue
             if exc.code in RETRYABLE_SERVICE_CODES:

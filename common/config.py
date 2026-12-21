@@ -30,7 +30,7 @@ GEMINI_API_KEY = env("GEMINI_API_KEY")
 # Model names change often; check the free ones at https://ai.google.dev/gemini-api/docs/models
 # Tried in order: a model that is busy (503) or out of free quota (429) hands over to the next, and each
 # model has its own free daily quota. Lite first: same results on our posts (tested 2026-12-21), more room.
-GEMINI_MODELS = [m.strip() for m in env("GEMINI_MODELS", "gemini-3.5-flash-lite,gemini-2.5-flash-lite,gemini-2.5-flash").split(",") if m.strip()]
+GEMINI_MODELS = [m.strip() for m in env("GEMINI_MODELS", "gemini-3.5-flash-lite,gemini-3.1-flash-lite,gemini-2.5-flash").split(",") if m.strip()]
 if env("GEMINI_MODEL") and env("GEMINI_MODEL") not in GEMINI_MODELS:   # old single-model setting: last resort
     GEMINI_MODELS.append(env("GEMINI_MODEL"))
 GEMINI_MODEL = GEMINI_MODELS[0]
