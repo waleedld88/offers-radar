@@ -133,3 +133,12 @@ def test_meat_summary_counts_only_meat_offers():
     assert body.startswith("لقيت عرضين فيها لحم: الرومانسية، شاورمر.")
     assert "عرض واحد ثانية (هرفي)" in body
     assert summary([], None, "لحم").startswith("ما لقيت عروض جديدة فيها لحم")
+
+
+def test_rice_and_meat_is_a_food_and_steak_is_a_word():
+    from pipeline.foodwords import is_food_offer, understand
+    assert understand("رز ولحم") == {"kind": "food", "subject": "لحم", "city": ""}
+    assert understand("مشاوي و رز بتبوك") == {"kind": "food", "subject": "مشاوي", "city": "tabuk"}
+    assert not is_food_offer({"description_ar": "4 أكواب وستيكرات هدية"}, "لحم")
+    assert is_food_offer({"description_ar": "ستيك لحم بـ 49"}, "لحم")
+    assert is_food_offer({"restaurant_label": "مشويات الريف", "description_ar": "خصم 20%"}, "مشاوي")

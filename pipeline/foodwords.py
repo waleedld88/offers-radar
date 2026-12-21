@@ -5,6 +5,8 @@ called "مطاعم لحم بالرياض". And "meat" means any dish with meat i
 grills), so the search fans out to those dishes. The SQL side (offer_matches, migration 009) uses
 the same words to filter the list.
 """
+import re
+
 from pipeline.textnorm import norm_text
 
 # Words that carry no subject: "مطاعم … بالرياض", "أبي عروض …".
@@ -15,13 +17,13 @@ CITY_WORDS = {"الرياض": "riyadh", "بالرياض": "riyadh", "رياض": 
 
 # A food group → the dishes to look for. "لحم" is any dish with meat, never raw meat.
 DISHES = {
-    "لحم": ["برجر لحم", "مندي لحم", "كبسة لحم", "بخاري لحم", "مشاوي", "كباب", "ستيك", "مظبي", "حنيذ"],
+    "لحم": ["برجر لحم", "مندي لحم", "كبسة لحم", "بخاري لحم", "مشاوي", "كباب", "ستيك لحم", "مظبي", "حنيذ"],
     "دجاج": ["برجر دجاج", "مندي دجاج", "بروستد", "شواية دجاج", "شاورما دجاج"],
     "رز": ["مندي", "كبسة", "بخاري", "مضغوط", "مظبي"],
-    "مشاوي": ["مشاوي", "كباب", "شيش طاووق", "مشويات"],
+    "مشاوي": ["مشاوي", "كباب", "شيش طاووق", "مشويات", "اوصال", "تكه"],
     "بحري": ["سمك", "روبيان", "مأكولات بحرية"],
 }
-ALIASES = {"لحوم": "لحم", "لحمه": "لحم", "meat": "لحم", "beef": "لحم", "steak": "لحم",
+ALIASES = {"لحوم": "لحم", "لحمه": "لحم", "meat": "لحم", "beef": "لحم", "steak": "لحم", "ستيك": "لحم",
            "فراخ": "دجاج", "chicken": "دجاج", "ارز": "رز", "مشويات": "مشاوي", "مشوي": "مشاوي",
            "سمك": "بحري", "مأكولات بحريه": "بحري", "ماكولات بحريه": "بحري"}
 # Single dishes the dashboard knows (chips and food_terms): a food, not a restaurant.
@@ -41,6 +43,12 @@ def understand(text: str | None) -> dict:
     group = ALIASES.get(subject, subject)
     if group in DISHES or subject in FOODS:
         return {"kind": "food", "subject": group, "city": city}
+    # several foods: «رز ولحم», «مشاوي و رز» → the main one (meat first, then the first named)
+    parts = [ALIASES.get(w[1:] if w.startswith("و") and w[1:] else w, w[1:] if w.startswith("و") and w[1:] else w)
+             for w in words if w != "و"]
+    if len(parts) > 1 and all(x in DISHES or x in FOODS for x in parts):
+        main = "لحم" if "لحم" in parts else next((x for x in parts if x in DISHES), parts[0])
+        return {"kind": "food", "subject": main, "city": city}
     return {"kind": "restaurant" if subject else "", "subject": subject, "city": city}
 
 
@@ -57,4 +65,6 @@ def is_food_offer(offer: dict, food: str) -> bool:
     group = ALIASES.get(norm_text(food), norm_text(food))
     words = {group, *(norm_text(d) for d in DISHES.get(group, []))}   # "برجر لحم", not every burger
     words |= {a for a, g in ALIASES.items() if g == group}
-    return any(w and w in text for w in words)
+    # whole words (with ال/بال/و in front, ه/ات after), so "ستيك" never matches "ستيكرات"
+    return any(w and re.search(rf"(?:^|\s)(?:و|ب|ال|بال|وال)?{re.escape(w)}(?:ه|ات)?(?=\s|$|[^\w])", text)
+               for w in words)
