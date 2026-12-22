@@ -10,13 +10,13 @@
 //     (the same rule the database already enforces with RLS), so a visitor with the link can't run it.
 //   - The choice is rebuilt field by field from a short allow-list; nothing else reaches the workflow,
 //     and the workflow receives it as an environment variable, not as part of a command.
-//   - One pull at a time, and at most PULLS_PER_DAY a day (default 8), so nobody can drain Apify/Gemini.
+//   - One pull at a time, and at most PULLS_PER_DAY a day (default 20), so nobody can drain Apify/Gemini.
 //
 //   - The repo is public, so run inputs are public: the choice (with your position) is sent ENCRYPTED
 //     (AES-256-GCM with PULL_KEY, the same secret in Vercel and GitHub); only the workflow can read it.
 //
 // Vercel env: GITHUB_TOKEN, GITHUB_REPO ("owner/name"), SUPABASE_URL, SUPABASE_ANON_KEY, PULL_KEY,
-//             optional GITHUB_REF (default "main"), PULLS_PER_DAY (default 8).
+//             optional GITHUB_REF (default "main"), PULLS_PER_DAY (default 20).
 
 import { createCipheriv, randomBytes } from "node:crypto";
 
@@ -138,7 +138,7 @@ export default async function handler(req, res) {
     const recent = await runs();
     if (recent.some((r) => r.status !== "completed")) return send(res, 409, await status());
     const today = new Date(Date.now() + 3 * 3600e3).toISOString().slice(0, 10);   // Riyadh day
-    const cap = Number(env("PULLS_PER_DAY", "8")) || 8;
+    const cap = Number(env("PULLS_PER_DAY", "20")) || 20;
     const todays = recent.filter((r) => new Date(Date.parse(r.created_at) + 3 * 3600e3).toISOString().slice(0, 10) === today);
     if (todays.length >= cap) return send(res, 429, { error: `وصلت حد التدوير اليوم (${cap} مرات). التدوير التلقائي شغال.` });
 

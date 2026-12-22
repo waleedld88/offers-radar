@@ -160,6 +160,7 @@ def due(now: datetime) -> bool:
 
 
 FOCUS_TWEETS = 20
+FOCUS_PER_DAY = 6     # paid from the same small monthly budget as the regular runs
 
 
 def focused_x(stats: RunStats, now: datetime) -> list[RawItem]:
@@ -168,6 +169,10 @@ def focused_x(stats: RunStats, now: datetime) -> list[RawItem]:
     if spent >= config.APIFY_MONTHLY_CAP_USD:
         stats.notes.append(f"Apify monthly cap reached (${spent:.2f}): skipped focused search")
         return []
+    if db.usage_today("apify_x_focus") >= FOCUS_PER_DAY:
+        stats.notes.append("focused X searches used up for today: skipped")
+        return []
+    db.bump_usage("apify_x_focus")
     raw = run_actor("x", config.FOCUS, FOCUS_TWEETS)
     db.bump_usage("apify_x", len(raw))
     items = [i for i in (x_item(d) for d in raw if isinstance(d, dict)) if i and fresh(i, now)]

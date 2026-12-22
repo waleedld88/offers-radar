@@ -15,7 +15,7 @@ def norm_text(text: str | None) -> str:
 
 def name_key(name: str | None) -> str:
     """'مطعم البيك' / '@AlBaik' / 'Albaik Restaurant' → 'البيك' / 'albaik'. Used as a restaurant alias."""
-    t = norm_text(name).lstrip("@")
+    t = norm_text(name).replace("ڤ", "ف").lstrip("@")
     t = _GENERIC.sub(" ", t)
     return re.sub(r"[^0-9a-z\u0600-\u06FF]", "", t)
 

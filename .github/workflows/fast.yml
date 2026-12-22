@@ -43,6 +43,9 @@ jobs:
       - name: تيليقرام (حسابي)
         continue-on-error: true
         run: python -m pipeline.run collect telegram
+      - name: صفحات العروض المجمّعة
+        continue-on-error: true
+        run: python -m pipeline.run collect live_search
       - name: الأخبار
         continue-on-error: true
         run: python -m pipeline.run collect rss

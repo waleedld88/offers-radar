@@ -84,3 +84,49 @@ def test_still_running_drops_ended_and_stale_offers():
     assert still_running({}, "2026-12-10", today)                                 # no end date, 10 days old
     assert not still_running({}, "2026-11-25", today)                             # no end date, 25 days old
     assert still_running({}, None, today)
+
+
+CATALOG = """# عروض
+
+1. خصم 20% لدى متجر أ
+   متجر أ · خصم
+   الرمز: AB20
+   https://oroodmix.com/sa/offers/11-a
+
+2. ايفون 17 بـ 3000 ريال
+   متجر ب · سعر
+   https://oroodmix.com/sa/offers/12-b
+"""
+
+
+def test_catalog_reads_only_new_offers_and_your_search_first(monkeypatch):
+    from collectors import live_search as ls
+    seen = []
+    monkeypatch.setattr(ls.db, "get_setting", lambda k: seen)
+    monkeypatch.setattr(ls, "CATALOG_BATCH", 1)
+    items = ls.new_from_catalog(CATALOG, "ايفون 17")
+    assert [i.url for i in items] == ["https://oroodmix.com/sa/offers/12-b", "https://oroodmix.com/sa/offers/11-a"]
+    assert "AB20" in items[1].text
+    seen.append("12")
+    assert [i.url for i in ls.new_from_catalog(CATALOG)] == ["https://oroodmix.com/sa/offers/11-a"]
+
+
+def test_live_search_section_and_films():
+    from collectors import live_search as ls
+    assert ls.section("menu START deals END footer", "START", "END") == "deals"
+    assert ls.section("deals", "missing", "missing") == "deals"
+    page = '<p class="t">دوون: بارت ثري </p><div><span>x</span></div><p>2h 30m</p><button>احجز الحين!</button><p>1h 5m</p>'
+    assert ls.films_on(page)[0] == "دوون: بارت ثري"
+
+
+def test_live_search_failure_never_logs_the_search(monkeypatch):
+    from collectors import live_search as ls
+    from common.runs import RunStats
+    def boom(*a, **k):
+        raise RuntimeError("https://site/?s=سري")
+    for name in ("fetch", "news_search", "web_search", "catalog_text"):
+        monkeypatch.setattr(ls, name, boom)
+    monkeypatch.setattr(ls.db, "get_setting", lambda k: None)
+    monkeypatch.setattr(ls.config, "SUBJECT", "سري")
+    stats = RunStats()
+    assert ls.collect(stats) == [] and stats.notes and "سري" not in " ".join(stats.notes)

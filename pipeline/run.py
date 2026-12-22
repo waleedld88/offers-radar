@@ -6,6 +6,7 @@
 import argparse
 import importlib
 import logging
+import os
 
 from common import db
 from common.runs import collector_run
@@ -13,7 +14,8 @@ from pipeline import alerts, process
 
 COLLECTORS = {"rss": "collectors.rss", "search": "collectors.search", "telegram": "collectors.telegram_mtproto",
               "telegram_web": "collectors.telegram_web", "coupons": "collectors.coupons",
-              "apify": "collectors.apify", "chain_sites": "collectors.chain_sites"}
+              "apify": "collectors.apify", "chain_sites": "collectors.chain_sites",
+              "live_search": "collectors.live_search"}
 
 
 def collect(name: str) -> None:
@@ -26,6 +28,8 @@ def collect(name: str) -> None:
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    if os.environ.get("GITHUB_ACTIONS"):   # public logs: request addresses hold what you searched for
+        logging.getLogger("httpx").setLevel(logging.WARNING)
     p = argparse.ArgumentParser()
     sub = p.add_subparsers(dest="cmd", required=True)
     c = sub.add_parser("collect")

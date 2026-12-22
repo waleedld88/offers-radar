@@ -42,6 +42,10 @@ SEARCH_API_KEY = env("SEARCH_API_KEY")
 SEARCH_DAILY_CAP = int(env("SEARCH_DAILY_CAP", "30"))
 # A "pull now" focus from the dashboard (scripts/serve.py): queries separated by "|"
 FOCUS = [q.strip() for q in env("RADAR_FOCUS", "").split("|") if q.strip()][:12]
+# What that pull is about, in your own words («ايفون 17», «سينما»), its city and when it started
+SUBJECT = (env("RADAR_SUBJECT", "") or "").strip()[:40]
+SUBJECT_CITY = {"riyadh": "الرياض", "tabuk": "تبوك"}.get(env("RADAR_CITY", "") or "", "")
+PULL_STARTED = env("RADAR_STARTED", "") or ""
 # ...and restaurant websites to read in that pull (the nearby ones), separated by "|"
 FOCUS_SITES = [u for u in map(clean_site, env("RADAR_SITES", "").split("|")) if u][:8]
 LOOKBACK_DAYS = int(env("LOOKBACK_DAYS", "30"))   # how old a post may be; ended offers are dropped later

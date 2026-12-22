@@ -69,7 +69,8 @@ def collect(stats: RunStats) -> list[RawItem]:
     keywords = config.FOCUS or (db.watch_list("keyword") + seasons.active_keywords())
     feeds = [(google_news_url(q), "google_news") for q in keywords]
     feeds += [(bing_news_url(q), "google_news") for q in keywords]
-    feeds += [(url, "google_alerts") for url in db.watch_list("alert_feed")]
+    if not config.SUBJECT:     # searching for one thing: the general feeds wait for the hourly run
+        feeds += [(url, "google_alerts") for url in db.watch_list("alert_feed")]
     for url, platform in feeds:
         try:
             items += parse_feed(http_get(url).content, platform, "rss")

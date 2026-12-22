@@ -197,3 +197,37 @@ def test_gemini_falls_back_to_the_next_model(monkeypatch):
     assert gemini._generate(["x"], {}) == {"ok": True} and tried == ["a", "b", "c"]
     tried.clear()
     assert gemini._generate(["x"], {}) == {"ok": True} and tried == ["a", "c"]   # b out of quota: skipped
+
+
+def test_bank_named_in_the_text_wins_and_unknown_banks_get_none():
+    from pipeline.process import fix_names
+    o = {"restaurant_name_ar": "موڤي سينما", "description_ar": "التذكرة الثانية مجاناً ببطاقات الراجحي", "payment_method": "snb"}
+    fix_names(o)
+    assert o["payment_method"] == "alrajhi" and o["restaurant_name_ar"] == "موفي سينما"
+    o = {"description_ar": "تذكرة بـ18 ريال ببطاقة بنك الإمارات دبي الوطني", "payment_method": "visa"}
+    fix_names(o)
+    assert o["payment_method"] == "enbd"
+    o = {"description_ar": "خصم 20% ببطاقات بنك الخليج الدولي", "payment_method": "visa"}
+    fix_names(o)
+    assert o["payment_method"] is None
+    o = {"description_ar": "خصم 20% في حسابي", "payment_method": None}
+    fix_names(o)
+    assert o["payment_method"] is None
+    o = {"description_ar": "خصم 10% ببطاقات فيزا", "payment_method": "visa"}
+    fix_names(o)
+    assert o["payment_method"] == "visa"
+
+
+def test_plainly_different_deals_skip_the_ai():
+    from pipeline.dedupe import cannot_be_same
+    assert cannot_be_same({"price_after": 18}, {"price_after": 35.0})
+    assert cannot_be_same({"payment_method": "alrajhi"}, {"payment_method": "riyad_bank"})
+    assert not cannot_be_same({"price_after": 18}, {"price_after": 18.0, "payment_method": "anb"})
+    assert not cannot_be_same({"offer_type": "bogo"}, {"price_after": 20})
+
+
+def test_a_free_reward_is_not_the_mokafaa_wallet():
+    from pipeline.process import fix_names
+    o = {"description_ar": "مكافأة مجانية في يوم ميلادك", "payment_method": None}
+    fix_names(o)
+    assert o["payment_method"] is None

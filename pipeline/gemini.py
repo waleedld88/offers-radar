@@ -81,8 +81,8 @@ OFFER_SCHEMA = {
         "starts_on": _s("Start date YYYY-MM-DD if stated"),
         "ends_on": _s("End date YYYY-MM-DD if stated or clearly implied"),
         "items": {"type": "ARRAY", "items": {"type": "STRING"},
-                  "description": "Dishes, products, movies, shows, events or services named, each in Arabic "
-                                 "and English (\"آيفون 17 برو\", \"فيلم Avatar 3\", \"باقة سوا 50\")"},
+                  "description": "Dishes, products, movies, shows, events or services named. A product or movie known "
+                                 "in both languages: write both (\"آيفون 17 برو iPhone 17 Pro\", \"فيلم Avatar 3\", \"باقة سوا 50\")"},
         "food_tags": {"type": "ARRAY", "items": {"type": "STRING", "enum": FOOD_TAGS},
                       "description": "Food offers only (empty for anything else). All that apply. grill = kebab-style grills only (مشاوي، كباب، شيش، أوصال), never a flame-grilled burger. meat = any beef or lamb dish (برجر لحم، كبسة لحم، بخاري، مشاوي، ستيك), alongside its dish tag."},
         "confidence": {"type": "NUMBER", "description": "0-1, how sure the extraction is right"},
@@ -157,6 +157,11 @@ Rules:
   e.g. "خصم حصري 50% على طلبك - الحد الأدنى للطلب 30 ريال" with a caption like "عرض خاص عشانك!" is ONE offer:
   percent, discount_percent 50, min_order 30, description "خصم 50% على طلبك (الحد الأدنى 30 ريال)".
   Read the numbers written on the card pictures.
+- A page that GATHERS offers (text starts with "صفحة عروض"): make one offer for each listed deal, with the
+  business named in it (the cinema, shop or app, never the site that lists it), its price, promo code
+  (الرمز), end date (حتى / ينتهي / تاريخ الانتهاء) and its own link as order_url. A deal that needs a bank card
+  → payment_method. "طلاب" → say so in description_ar. Follow the note (ملاحظة) about cities.
+  Skip points programmes, vouchers you must already own, and deals without a clear benefit.
 - MEMBERS-ONLY offers: cards with a lock 🔒, or a rewards/loyalty page ("rewards", "مكافآت", "سجّل وخذ أقوى
   العروض", "للأعضاء") → the deal needs a free account: set app_only true and end description_ar with
   " (للمسجلين في تطبيق المطعم)". These are real offers: keep them.

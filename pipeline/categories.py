@@ -32,7 +32,13 @@ CATEGORIES: dict[str, tuple[str, str, list[str]]] = {
 }
 IDS = list(CATEGORIES)
 
-_WORD = {norm_text(w): cid for cid, (_, _, words) in CATEGORIES.items() for w in words}
+# Names among those words: searching one means that thing, not its whole category (the page has the same list)
+NAMES = {norm_text(w) for w in (
+    "جاهز", "هنقرستيشن", "كيتا", "مرسول", "تويو", "ذا شفز", "بنده", "العثيم", "الدانوب", "كارفور", "التميمي", "لولو",
+    "نستو", "موفي", "فوكس", "ڤوكس", "امباير", "نتفلكس", "شاهد", "ستارزبلاي", "ديزني", "يوتيوب", "سبوتيفاي", "netflix",
+    "shahid", "spotify", "موسم الرياض", "بوليفارد", "ايفون", "سامسونج", "بلايستيشن", "جرير", "اكسترا", "iphone", "stc",
+    "موبايلي", "زين", "سلام")}
+_WORD = {norm_text(w): cid for cid, (_, _, words) in CATEGORIES.items() for w in words if norm_text(w) not in NAMES}
 _LABEL = {norm_text(lbl): cid for cid, (lbl, _, _) in CATEGORIES.items() if cid != "other"}
 
 

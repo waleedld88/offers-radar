@@ -42,12 +42,18 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.12", cache: pip }
       - name: تجهيز
-        run: pip install -r requirements.txt && python -m playwright install --with-deps chromium
+        run: pip install -r requirements.txt
       - name: المطاعم القريبة منك
         env:
           CHOICE: ${{ inputs.choice }}
           PULL_KEY: ${{ secrets.PULL_KEY }}
         run: python -m pipeline.pull prepare "$CHOICE"
+      - name: البحث المباشر
+        continue-on-error: true
+        run: python -m pipeline.run collect live_search
+      - name: قراءة أول النتائج
+        continue-on-error: true
+        run: python -m pipeline.run process
       - name: الأخبار
         continue-on-error: true
         run: python -m pipeline.run collect rss
@@ -61,8 +67,9 @@ jobs:
         continue-on-error: true
         run: python -m pipeline.run collect search
       - name: مواقع المطاعم
+        if: env.RADAR_SITES != '' || env.RADAR_SUBJECT == ''   # a product or movie search needs no restaurant sites
         continue-on-error: true
-        run: python -m pipeline.run collect chain_sites
+        run: python -m playwright install --with-deps chromium && python -m pipeline.run collect chain_sites
       - name: تيك توك وانستقرام وإكس
         continue-on-error: true
         run: python -m pipeline.run collect apify

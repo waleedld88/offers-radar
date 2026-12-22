@@ -160,8 +160,22 @@ def test_category_pull_searches_the_category_and_reports_it():
     state = {}
     focus, _, _ = prepare({"restaurant": "عروض افلام"}, state)
     assert state["category"] == "cinema" and "followed" not in state
-    assert "عروض افلام" in focus and "عروض سينما" in focus
+    assert "خصم تذاكر سينما" in focus and not any("عروض افلام" in q for q in focus)   # screenings, not deals
+    assert state["subject"] == "افلام"
     movie = {"restaurant_label": "موفي سينما", "description_ar": "تذكرتين بـ 50", "category": "cinema"}
     pizza = {"restaurant_label": "دومينوز", "description_ar": "بيتزا بـ 20", "category": "restaurants"}
     body = summary([movie, pizza], None, None, "افلام", "cinema")
     assert body.startswith("لقيت عرض واحد في «افلام»: موفي سينما.") and "(دومينوز)" in body
+
+
+def test_dashboard_script_parses_as_a_module(tmp_path):
+    """`node --check app.js` misses errors in a module; the page loads it as one."""
+    import shutil, subprocess
+    from pathlib import Path
+    import pytest
+    if not shutil.which("node"):
+        pytest.skip("node is not installed")
+    copy = tmp_path / "app.mjs"
+    copy.write_bytes((Path(__file__).parent.parent / "dashboard" / "app.js").read_bytes())
+    done = subprocess.run(["node", "--check", str(copy)], capture_output=True, text=True, encoding="utf-8")
+    assert done.returncode == 0, done.stderr

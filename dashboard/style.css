@@ -452,3 +452,5 @@ details.pw-box > summary { cursor: pointer; font-weight: 500; }
 .chip.cat { display: inline-flex; align-items: center; gap: .35rem; }
 .chip.cat span { font-size: 1.05em; line-height: 1; }
 .tag.cat { border: 1px solid var(--rule); padding: 0 .45rem; border-radius: 4px; color: var(--ink); }
+
+.near-title { margin: 1.4rem 0 .7rem; font-size: 1.05rem; grid-column: 1 / -1; }

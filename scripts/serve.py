@@ -36,7 +36,9 @@ def _now() -> str:
 def run_all(choice: dict) -> None:
     new_items = 0
     focus, sites, errors = prepare(choice, state)
-    env = {**os.environ, "RADAR_FOCUS": "|".join(focus), "RADAR_SITES": "|".join(sites)}
+    env = {**os.environ, "RADAR_FOCUS": "|".join(focus), "RADAR_SITES": "|".join(sites),
+           "RADAR_SUBJECT": state.get("subject") or "", "RADAR_CITY": state.get("city") or "",
+           "RADAR_STARTED": state["started_at"] or _now()}
     for name, label in STEPS:
         state["step"] = label
         cmd = [sys.executable, "-m", "pipeline.run"] + (["process"] if name == "process" else ["collect", name])
@@ -123,7 +125,7 @@ class Handler(SimpleHTTPRequestHandler):
         if not lock.acquire(blocking=False):
             return self._json(409, state)           # already running
         state.update(running=True, step=STEPS[0][1], started_at=_now(), finished_at=None, new_items=0, error=None,
-                     focus=focus_queries(choice), nearby=None, followed=None)
+                     focus=focus_queries(choice), nearby=None, followed=None, subject=None)
         threading.Thread(target=run_all, args=(choice,), daemon=True).start()
         return self._json(202, state)
 
@@ -147,7 +149,7 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json(500, {"error": "ما قدرت أقرأ الصورة الحين، جرّب بعد شوي"})
 
     def log_message(self, fmt, *args):            # keep the console quiet except for runs
-        if "/api/" in (args[0] if args else ""):
+        if "/api/" in str(args[0] if args else ""):
             super().log_message(fmt, *args)
 
 

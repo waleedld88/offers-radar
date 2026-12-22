@@ -83,7 +83,7 @@ def test_github_env_uses_random_heredoc(tmp_path, monkeypatch):
         while next(lines) != d:
             pass
     assert names == ["RADAR_FOCUS", "RADAR_SITES", "RADAR_FOLLOWED", "RADAR_FOOD", "RADAR_TOPIC", "RADAR_CATEGORY",
-                     "RADAR_STARTED"]
+                     "RADAR_SUBJECT", "RADAR_CITY", "RADAR_STARTED"]
 
 
 def test_prepare_revalidates_sites(monkeypatch):

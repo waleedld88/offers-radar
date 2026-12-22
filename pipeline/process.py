@@ -5,7 +5,7 @@ from datetime import date, datetime, timezone
 
 from common import config, db
 from common.runs import RunStats
-from pipeline.textnorm import skeleton
+from pipeline.textnorm import norm_text, skeleton
 from pipeline import dedupe, gemini, prefilter, restaurants
 from pipeline.categories import IDS as CATEGORY_IDS
 
@@ -33,11 +33,36 @@ def _finish(item_id: int, **fields) -> None:
     db.client().table("raw_items").update({"processed_at": _now(), **fields}).eq("id", item_id).execute()
 
 
-def save_offer(o: dict, item: dict) -> tuple[int, str]:
+BANKS = [("bsf", r"\bbsf\b|السعودي الفرنسي"), ("meem", r"بطاقات ميم|بطاقه ميم|\bmeem\b"),
+         ("enbd", r"الامارات دبي الوطني"), ("fab", r"ابوظبي الاول"), ("barq", r"بطاقات برق|بطاقه برق"),
+         ("alrajhi", r"راجحي|rajhi"), ("riyad_bank", r"بنك الرياض|riyad bank"), ("sab", r"ساب\b|\bsab\b"),
+         ("anb", r"العربي الوطني|\banb\b"), ("alinma", r"انماء|alinma"), ("albilad", r"بنك البلاد|albilad"),
+         ("stc_bank", r"stc bank|بنك stc|اس تي سي بنك|بنك اس تي سي"), ("urpay", r"urpay|يور ?باي"),
+         ("snb", r"الاهلي|\bsnb\b"), ("tamara", r"تمارا|tamara"), ("tabby", r"تابي|tabby"), ("mokafaa", r"(?:عبر|نقاط|برنامج|تطبيق) مكافاه|mokafaa"),
+         ("qitaf", r"قطاف|qitaf")]
+
+
+def fix_names(o: dict) -> None:
+    """What code knows better than the AI: one spelling (ڤ → ف), and the bank the description itself names."""
+    for k in ("restaurant_name_ar", "description_ar"):
+        if o.get(k):
+            o[k] = o[k].replace("ڤ", "ف")
+    if o.get("payment_method") in ("unknown", "other", "null", ""):
+        o["payment_method"] = None
+    text = norm_text(o.get("description_ar"))
+    named = [bank for bank, pattern in BANKS if re.search(pattern, text)]
+    if len(named) == 1:
+        o["payment_method"] = named[0]
+    elif not named and o.get("payment_method") in {b for b, _ in BANKS} | {"visa", "mastercard"} \
+            and re.search(r"(?:بنك|مصرف) \S+", text):
+        o["payment_method"] = None      # a bank we have no id for: better none than the wrong one
+
+
+def save_offer(o: dict, item: dict, same_post: set[int] = frozenset()) -> tuple[int, str]:
     """Create a new offer card or attach this post to an existing one. Returns (offer id, match method)."""
     rid = restaurants.resolve(o.get("restaurant_name_ar"), o.get("restaurant_name_en"), o.get("restaurant_handle"))
     fp = dedupe.fingerprint(o, rid)
-    existing_id, method = dedupe.find_match(o, rid, fp)
+    existing_id, method = dedupe.find_match(o, rid, fp, same_post)
     thumb = (item.get("media_urls") or [None])[0]
     if existing_id:
         update = {"last_seen_at": _now()}
@@ -68,6 +93,8 @@ def save_offer(o: dict, item: dict) -> tuple[int, str]:
     return offer_id, method
 
 
+OFFICIAL_PAGES = {"chain_sites", "deal_pages"}   # re-read pages: the new version replaces the old one
+
 _ITEM_NOISE = re.compile(r"\(.*?\)|بسعر مخفض|بسعر خاص|عرض خاص|عرض على|عرض|خصم \d+%? ?(على)?|ب?\d+([.,]\d+)? ?(ريال|ر\.س\.?)")
 
 
@@ -78,7 +105,7 @@ def item_key(description: str | None) -> str:
 
 def page_offers(item: dict) -> list[dict]:
     """Shown offers that earlier reads of this same official page created."""
-    if item.get("collector") != "chain_sites" or not item.get("url"):
+    if item.get("collector") not in OFFICIAL_PAGES or not item.get("url"):
         return []
     ids = {r["offer_id"] for r in db.client().table("offer_sources").select("offer_id").eq("url", item["url"])
            .neq("raw_item_id", item["id"]).execute().data or []}
@@ -116,7 +143,7 @@ def merge_into_page_offer(o: dict, item: dict, olds: list[dict]) -> int | None:
 def retire_old_page_offers(item: dict, kept: set[int]) -> int:
     """A restaurant's offers page was read again: its new version replaces the old one. Offers that came
     ONLY from earlier reads of this same page and aren't on it now are hidden (never deleted)."""
-    if item.get("collector") != "chain_sites" or not item.get("url"):
+    if item.get("collector") not in OFFICIAL_PAGES or not item.get("url"):
         return 0
     t = db.client().table("offer_sources")
     old = {r["offer_id"] for r in t.select("offer_id").eq("url", item["url"]).neq("raw_item_id", item["id"])
@@ -166,6 +193,7 @@ def process_item(item: dict) -> None:
     posted_on = (item.get("posted_at") or "")[:10] or None
     result = gemini.extract(item.get("text") or "", item.get("media_urls") or [], item["platform"], posted_on)
     for o in result.get("offers") or []:
+        fix_names(o)
         if o.get("category") not in CATEGORY_IDS:
             o["category"] = "restaurants" if o.get("food_tags") else "other"
     offers = [o for o in result.get("offers") or [] if o.get("city") in KEEP_CITIES]
@@ -180,16 +208,41 @@ def process_item(item: dict) -> None:
     kept, olds = set(), page_offers(item)
     for o in offers:
         o["order_url"] = real_link(o.get("order_url"), item.get("text"))
-        kept.add(merge_into_page_offer(o, item, olds) or save_offer(o, item)[0])
+        kept.add(merge_into_page_offer(o, item, olds) or save_offer(o, item, kept)[0])
     retire_old_page_offers(item, kept)
     _finish(item["id"], status="done", extraction=result, last_error=None)
+
+
+SEARCH_BATCH = 45   # about 4 minutes of AI reading
+
+
+def claim_for_search(subject: str, started: str) -> list[dict]:
+    """Waiting posts that name what you searched for first, then the rest this search brought. The normal
+    hourly run keeps reading everything else, oldest first."""
+    t = lambda: db.client().table("raw_items")   # noqa: E731
+    word = max(subject.split(), key=len, default="")
+    named = t().select("id").eq("status", "pending").ilike("text", f"%{word}%").order("collected_at", desc=True) \
+        .limit(SEARCH_BATCH).execute().data or [] if word else []
+    pages = t().select("id").eq("status", "pending").eq("collector", "deal_pages").limit(5).execute().data or []
+    brought = t().select("id").eq("status", "pending").gte("collected_at", started) \
+        .not_.like("external_key", "catalog:%").order("id") \
+        .limit(SEARCH_BATCH).execute().data or []
+    ids = list(dict.fromkeys(r["id"] for r in [*pages, *named, *brought]))[:SEARCH_BATCH]
+    if not ids:
+        return []
+    got = t().update({"status": "processing", "claimed_at": _now()}).in_("id", ids).eq("status", "pending") \
+        .execute().data or []
+    return sorted(got, key=lambda r: ids.index(r["id"]))
 
 
 def run(stats: RunStats) -> None:
     if not config.GEMINI_API_KEY:
         stats.notes.append("GEMINI_API_KEY not set: items kept pending until AI is enabled")
         return
-    items = db.client().rpc("claim_raw_items", {"p_limit": config.GEMINI_MAX_PER_RUN * 3}).execute().data or []
+    if config.SUBJECT and config.PULL_STARTED:   # you're waiting for this search: read only what's about it
+        items = claim_for_search(config.SUBJECT, config.PULL_STARTED)
+    else:
+        items = db.client().rpc("claim_raw_items", {"p_limit": config.GEMINI_MAX_PER_RUN * 3}).execute().data or []
     stats.items_found = len(items)
     for idx, item in enumerate(items):
         if gemini.calls >= config.GEMINI_MAX_PER_RUN:

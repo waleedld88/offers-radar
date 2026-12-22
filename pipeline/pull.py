@@ -25,7 +25,7 @@ from datetime import datetime, timezone
 
 from common.urls import clean_site
 
-STEPS = [("rss", "الأخبار"), ("telegram_web", "قنوات تيليقرام"), ("coupons", "مواقع الكوبونات"),
+STEPS = [("live_search", "البحث المباشر"), ("process", "قراءة أول النتائج"), ("rss", "الأخبار"), ("telegram_web", "قنوات تيليقرام"), ("coupons", "مواقع الكوبونات"),
          ("search", "البحث"), ("chain_sites", "مواقع المطاعم"), ("apify", "تيك توك وانستقرام وإكس"),
          ("process", "قراءة العروض بالذكاء الاصطناعي")]
 CITY_AR = {"riyadh": "الرياض", "tabuk": "تبوك"}
@@ -50,6 +50,9 @@ def focus_queries(choice: dict) -> list[str]:
     topic = clean_term(choice.get("topic"))
     if topic and not clean_term(choice.get("restaurant")):   # a category: its word, plus how people say it
         from pipeline.categories import CATEGORIES
+        if choice.get("category") == "cinema":   # "عروض أفلام" means screenings: ask about tickets
+            return [" ".join(q.split()) for q in (f"خصم تذاكر سينما {city}", "تذكرة سينما مجانية السعودية",
+                                                  "عرض تذكرة موفي سينما", "عرض تذكرة فوكس سينما السعودية", "كود خصم سينما")]
         words = [topic] + [w for w in CATEGORIES.get(choice.get("category"), ("", "", []))[2] if w != topic][:3]
         return ([" ".join(f"عروض {w} {city}".split()) for w in words]
                 + [" ".join(f"خصم {topic} {city}".split()), f"كود خصم {topic}"])
@@ -135,6 +138,9 @@ def prepare(choice: dict, state: dict) -> tuple[list[str], list[str], list[str]]
         choice["city"] = meant["city"]
     if clean_term(choice.get("food")) and not clean_term(choice.get("restaurant")):
         state["food"] = clean_term(choice.get("food"))
+    state["subject"] = (clean_term(choice.get("restaurant")) or clean_term(choice.get("topic"))
+                        or clean_term(choice.get("food")))
+    state["city"] = choice.get("city") if choice.get("city") in CITY_AR else ""
     focus, sites, errors = focus_queries(choice), [], []
     restaurant = str(choice.get("restaurant") or "")
     if restaurant:
@@ -284,12 +290,13 @@ def main() -> None:
         state: dict = {}
         focus, sites, errors = prepare(choice, state)
         if ci:
-            for v in [*focus, *sites, state.get("followed"), state.get("food"), state.get("topic")] + [n.split(" (")[0] for n in (state.get("nearby") or {}).get("nearest", [])]:
+            for v in [*focus, *sites, state.get("subject"), state.get("followed"), state.get("food"), state.get("topic")] + [n.split(" (")[0] for n in (state.get("nearby") or {}).get("nearest", [])]:
                 if v:
                     print(f"::add-mask::{v}")
         values = {"RADAR_FOCUS": "|".join(focus), "RADAR_SITES": "|".join(sites),
                   "RADAR_FOLLOWED": state.get("followed") or "", "RADAR_FOOD": state.get("food") or "",
                   "RADAR_TOPIC": state.get("topic") or "", "RADAR_CATEGORY": state.get("category") or "",
+                  "RADAR_SUBJECT": state.get("subject") or "", "RADAR_CITY": state.get("city") or "",
                   "RADAR_STARTED": datetime.now(timezone.utc).isoformat()}
         out = os.environ.get("GITHUB_ENV")
         if out:

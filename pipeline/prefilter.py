@@ -30,7 +30,7 @@ OTHER_CITIES = re.compile(
     r"jeddah|dammam|khobar|makkah|mecca|madinah|dubai|kuwait|bahrain|doha|cairo")
 
 # Sources you chose yourself: every post is worth a Gemini look.
-TRUSTED_COLLECTORS = {"telegram_bot", "snapchat", "coupons", "chain_sites", "apify_official", "manual_screenshot"}
+TRUSTED_COLLECTORS = {"telegram_bot", "snapchat", "coupons", "chain_sites", "deal_pages", "apify_official", "manual_screenshot"}
 
 
 def mentions_known_restaurant(t: str, known: set[str]) -> bool:

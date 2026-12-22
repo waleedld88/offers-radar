@@ -61,8 +61,13 @@ const CAT = Object.fromEntries(CATS.map(([id, label, emoji]) => [id, { label, em
 const FOOD_CATS = new Set(["restaurants", "cafes", "delivery"]);
 const catOf = (o) => o.category || "restaurants";
 // «افلام», «سوبرماركت»: a whole category, so search by its words (never as one shop's name)
-const isCategoryWord = (q) => { const k = normAr(q); return CATS.some(([, l, , w]) => normAr(l) === k || w.some((x) => normAr(x) === k)); };
+const isCategoryWord = (q) => { const k = normAr(q); return CATS.some(([, l, , w]) => normAr(l) === k || w.some((x) => normAr(x) === k && !NAMES.has(k))); };
+const NAMES = new Set(["جاهز", "هنقرستيشن", "كيتا", "مرسول", "تويو", "ذا شفز", "بنده", "العثيم", "الدانوب", "كارفور", "التميمي", "لولو", "نستو",
+  "موفي", "فوكس", "ڤوكس", "امباير", "نتفلكس", "شاهد", "ستارزبلاي", "ديزني", "يوتيوب", "سبوتيفاي", "netflix", "shahid", "spotify", "موسم الرياض",
+  "بوليفارد", "ايفون", "سامسونج", "بلايستيشن", "جرير", "اكسترا", "iphone", "stc", "موبايلي", "زين", "سلام"]);   // same as pipeline/categories.py
+const wordCategory = (q) => { const k = normAr(q); return NAMES.has(k) ? undefined : (k && CATS.find(([, l, , w]) => normAr(l) === k || w.some((x) => normAr(x) === k)) || [])[0]; };
 const CARDS = { alrajhi: "الراجحي", snb: "الأهلي", riyad_bank: "بنك الرياض", sab: "ساب", anb: "العربي",
+  bsf: "الفرنسي BSF", meem: "ميم", enbd: "الإمارات دبي الوطني", fab: "أبوظبي الأول", barq: "برق",
   alinma: "الإنماء", albilad: "البلاد", stc_bank: "STC Bank", urpay: "urpay", mokafaa: "مكافأة",
   qitaf: "قطاف", tamara: "تمارا", tabby: "تابي", mada: "مدى", visa: "فيزا", mastercard: "ماستركارد", apple_pay: "Apple Pay" };
 const PLATFORM = { google_news: "أخبار", google_alerts: "تنبيهات قوقل", web_search: "ويب", instagram: "انستقرام",
@@ -264,24 +269,38 @@ function restaurantHits(q, offers) {
   if (k.length < 3 || FOODS.some(([w]) => w === q) || isCategoryWord(q)) return null;
   const hit = (o) => {
     const n = skel(o.restaurant_name);
-    return n && (n.includes(k) || (k.includes(n) && n.length >= 3)) || (k.length >= 5 && skel(o.search_text).includes(k));
+    return n && (n.includes(k) || (k.includes(n) && n.length >= 3)) || (k.length >= 5 && !NAMES.has(normAr(q)) && skel(o.search_text).includes(k));   // search_text also lists its category's brands
   };
   const ids = new Set(offers.filter(hit).map((o) => o.id));
   return ids.size ? ids : null;
 }
 
-async function loadOffers() {
-  $("#offers").innerHTML = '<div class="skeleton" aria-hidden="true"><i></i><i></i><i></i></div>'.repeat(2);
+// «ايفون 17» must name an iPhone and a 17: every word of the search, spelling-proof, in the offer's own text.
+const SAME = { iphone: "ايفون", samsung: "سامسونج", netflix: "نتفلكس", shahid: "شاهد", playstation: "بلايستيشن", ps5: "بلايستيشن", airpods: "ايربودز" };
+const skelWords = (s) => ` ${normAr(s).replace(/[a-z0-9]+/g, (w) => (SAME[w] ? `${w} ${SAME[w]}` : w)).split(/\s+/).map((w) => skel(w) || w).join(" ")} `;
+const SKIP = new Set(["عروض", "عرض", "خصم", "خصومات", "كود", "كوبون", "في", "من", "على", "ابي", "ابغى", "فيلم", "فلم", "مسلسل", "مطعم", "مطاعم", "الرياض", "بالرياض", "تبوك", "بتبوك"].map((w) => normAr(w)));
+function exactWords(q) {
+  const ws = normAr(q).split(/\s+/).filter((w) => w && !SKIP.has(w));
+  if (!ws.length || ws.some((w) => FOODS.some(([f]) => normAr(f) === w) || FOOD_WORDS.has(w))) return [];   // foods match by dish, not by name
+  return ws.map((w) => skel(SAME[w] || w) || w);
+}
+const FOOD_WORDS = new Set(["مشاوي", "مشويات", "رز", "ارز", "دجاج", "بحري", "سمك", "كبسه", "برجر", "حلا", "بخاري", "مظبي", "حنيذ", "كباب", "ستيك", "كيك", "دونات", "عصير", "باستا", "فلافل", "ساندويتش"]);
+
+const EATS = new Set(["restaurants", "cafes", "delivery", "groceries"]);
+const isFood = (q) => normAr(q).split(" ").some((w) => FOOD_WORDS.has(w)) || FOODS.some(([f]) => normAr(q).includes(normAr(f)));
+
+async function loadOffers(quiet) {
+  if (quiet !== true) $("#offers").innerHTML = '<div class="skeleton" aria-hidden="true"><i></i><i></i><i></i></div>'.repeat(2);
   const s = state.settings;
   const args = {
-    p_budget: state.budget ?? ALL_BUDGET, p_query: state.query || null,
+    p_budget: state.budget ?? ALL_BUDGET, p_query: state.query.replace(/ڤ/g, "ف") || null,
     p_cards: state.owner && s.my_cards?.length ? s.my_cards : null,
     p_lat: state.near?.lat ?? null, p_lon: state.near?.lon ?? null,
     p_max_km: state.near && s.max_distance_km ? s.max_distance_km : null,
   };
   const [main, unclear] = await Promise.all([
     sb.rpc("offers_within_budget", args),
-    sb.rpc("unclear_offers", { p_query: state.query || null }),
+    sb.rpc("unclear_offers", { p_query: state.query.replace(/ڤ/g, "ف") || null }),
   ]);
   if (main.error) {
     $("#offers").innerHTML = `<div class="empty">${ic("alert")}<b>ما قدرت أجيب العروض</b>${esc(main.error.message)}</div>`;
@@ -295,14 +314,39 @@ async function loadOffers() {
     rows = [...rows.filter((r) => hits.has(r.offer.id)), ...u.filter((o) => hits.has(o.id)).map((o) => ({ offer: o }))];
     u = u.filter((o) => !hits.has(o.id));
   }
+  if (isFood(state.query)) {   // «بيتزا» looks like «بيت» to the fuzzy search: a dish is never a sofa
+    const q = normAr(state.query);
+    const eats = (o) => EATS.has(o.category || "restaurants") || normAr(`${o.description_ar} ${(o.items || []).join(" ")}`).includes(q);
+    rows = rows.filter((r) => eats(r.offer)); u = u.filter(eats);
+  }
+  const wc = wordCategory(state.query);   // «سينما», «افلام»: that category, not look-alike words
+  let related = [];
+  const words = exactWords(state.query);
+  if (words.length && !wc) {   // a product, film or shop by name: the ones that really name it first, look-alikes after
+    const named = (o) => { const t = skelWords(`${o.restaurant_name} ${o.restaurant_label} ${o.description_ar} ${(o.items || []).join(" ")}`); return words.every((w) => t.includes(w)); };
+    const all = [...rows, ...(state.budget == null ? u.map((o) => ({ offer: o })) : [])];
+    const exact = all.filter((r) => named(r.offer) || hits?.has(r.offer.id));
+    related = all.filter((r) => !exact.includes(r)).slice(0, 8);
+    rows = exact; if (state.budget == null) u = [];
+  }
+  if (wc) { const about = (o) => o.category === wc || normAr(`${o.restaurant_name} ${o.description_ar}`).includes(normAr(state.query)); rows = rows.filter((r) => about(r.offer)); u = u.filter(about); }
+  if (state.budget == null && (state.query || state.cat)) {   // looking for something: every deal counts (1+1, cashback…)
+    rows = [...rows, ...u.map((o) => ({ offer: o }))]; u = [];
+  }
   if (state.near) rows.sort((a, b) => (a.distance_km ?? 1e9) - (b.distance_km ?? 1e9));
   else if (state.budget == null) rows.sort((a, b) => new Date(b.offer.first_seen_at) - new Date(a.offer.first_seen_at));
+  if (wc) {   // «عطر», «تذاكر»: offers that say the word itself first, then the rest of its category
+    const says = (r) => normAr(`${r.offer.restaurant_name} ${r.offer.description_ar} ${(r.offer.items || []).join(" ")}`).includes(normAr(state.query));
+    rows = [...rows.filter(says), ...rows.filter((r) => !says(r))];
+  }
   state.offers = rows;
   $("#countTitle").innerHTML = rows.length
     ? (state.budget != null ? `${countLabel(rows.length)} بميزانية ${money(state.budget)} ريال` : countLabel(rows.length))
     : "العروض";
   card.i = 0;
   $("#offers").innerHTML = rows.length ? rows.map((r) => card(r.offer, r.max_order_value !== undefined ? r : null)).join("") : emptyHtml();
+  if (related.length) $("#offers").insertAdjacentHTML("beforeend",
+    `<h3 class="near-title">قريب من اللي تبيه</h3>${related.map((r) => card(r.offer, r.max_order_value !== undefined ? r : null)).join("")}`);
   $("#unclearCount").textContent = u.length ? `(${u.length})` : "";
   $("#unclear").innerHTML = u.length ? u.map((o) => card(o)).join("") : '<p class="hint">ما فيه شي هنا الحين.</p>';
   document.querySelectorAll(".card[data-i]").forEach((el) => el.style.setProperty("--i", el.dataset.i));   // CSP: no inline style=""
@@ -316,7 +360,8 @@ function emptyHtml() {
   const hasB = state.budget != null;
   if (state.query) return box(
     hasB ? `ما لقيت "${esc(state.query)}" بهالميزانية` : `ما لقيت "${esc(state.query)}" الحين`,
-    hasB ? "جرّب ترفع الميزانية أو تشيل الفلتر." : "جرّب تشيل الفلتر أو تبحث بكلمة ثانية.");
+    (hasB ? "جرّب ترفع الميزانية أو تشيل الفلتر." : "مو موجود عندنا للحين، بس أقدر أدوّره لك في النت.")
+    + (seekWord() ? `<button class="btn primary" type="button" data-seek>${ic("search")}دوّر على «${esc(seekWord())}» في النت</button>` : ""));
   if (state.onlyFav) return box("ما فيه عروض من مفضلتك الحين", "أول ما ينزل عرض يوصلك تنبيه.");
   if (state.cat) return box(`ما فيه عروض في ${CAT[state.cat].label} الحين`,
     hasB ? "جرّب ترفع الميزانية، أو اضغط «دوّر الحين» وأدوّر لك فيها." : "اضغط «دوّر الحين» وأدوّر لك فيها الحين.");
@@ -717,7 +762,10 @@ async function refreshState() {
 }
 async function watchRefresh() {
   let s = await refreshState();
-  while (s?.running) { showRefresh(s); await new Promise((ok) => setTimeout(ok, LOCAL ? 3000 : 6000)); s = await refreshState(); }
+  let step = s?.step;
+  while (s?.running) {
+    if (s.step !== step) { step = s.step; loadOffers(true); }   // results show up as they are found
+    showRefresh(s); await new Promise((ok) => setTimeout(ok, LOCAL ? 3000 : 6000)); s = await refreshState(); }
   if (!s) { setPulling(false); return; }
   refreshStatus.dataset.done = "1";
   showRefresh(s);
@@ -880,9 +928,23 @@ function showSeek() {
   if (q) $("#seekWhat").textContent = q;
 }
 function seek() {
-  const q = seekWord(); if (!q) return;
+  const q = seekWord(); if (!q || state.pulling) return;
+  remember(q);
   startPull({ city: state.city || "", restaurant: q });
 }
+// Typed something we have nothing on? After a short pause the radar goes and looks by itself, once per word a day.
+const SOUGHT = "radar:sought", today = () => new Date().toDateString();
+const sought = () => { try { const s = JSON.parse(localStorage.getItem(SOUGHT)); return s?.day === today() ? s.words : []; } catch { return []; } };
+function remember(q) { try { localStorage.setItem(SOUGHT, JSON.stringify({ day: today(), words: [...sought(), normAr(q)].slice(-30) })); } catch { /* private mode */ } }
+const autoSeek = debounce(async () => {
+  const q = seekWord();
+  if (!q || state.pulling || refreshBtn.disabled || state.offers.length || state.budget != null || state.city || state.near
+      || !$("#offers .empty") || sought().includes(normAr(q))) return;
+  if (!LOCAL && !(await sb.auth.getSession()).data.session) return;   // visitors: only the button, which asks to sign in
+  if (q === seekWord()) seek();
+}, 3500);
+$("#query").addEventListener("input", autoSeek);
+$("#offers").addEventListener("click", (e) => { if (e.target.closest("[data-seek]")) seek(); });
 $("#seekGo").addEventListener("click", seek);
 $("#query").addEventListener("input", showSeek);
 $("#query").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); $("#query").blur(); seek(); } });
