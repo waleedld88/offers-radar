@@ -113,6 +113,9 @@ Set category for each offer. A restaurant or food-delivery deal → restaurants 
 Dates: work out "بكرة", "اليوم", "الويكند", "هالأسبوع", "لمدة 3 أيام" from the PUBLISH date, not from today.
 Put the end date in ends_on whenever it is stated or implied. An offer that clearly ended before today →
 is_restaurant_offer false with reject_reason "expired".
+Days: a deal for one day only ("اليوم فقط", "يوم الأحد فقط") → ends_on = that date. A deal on set weekdays ("كل
+أحد", "من الأحد إلى الخميس") → write those days in description_ar. NEVER write a weekday or a date that the
+post or its picture doesn't state: the publish day is not part of the offer.
 
 Rules:
 - Prices are in SAR unless stated otherwise. Read Arabic digits. Read text written on images.

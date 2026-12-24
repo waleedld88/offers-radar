@@ -13,7 +13,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 
 from common import config, db
-from pipeline import notify, prices
+from pipeline import days, notify, prices
 
 log = logging.getLogger("radar")
 RIYADH = timezone(timedelta(hours=3), "Asia/Riyadh")   # Saudi Arabia: UTC+3 all year, no daylight saving
@@ -217,7 +217,9 @@ def send_instant(st: dict, now: datetime) -> int:
 
 def build_digest(st: dict, now: datetime) -> str | None:
     cutoff = now - FRESH
-    top = [r for r in within_budget(st, st["budget"]) if _fresh(r["offer"], cutoff)][:DIGEST_SIZE]
+    today = now.astimezone(RIYADH).date()
+    top = [r for r in within_budget(st, st["budget"])
+           if _fresh(r["offer"], cutoff) and days.runs_on(r["offer"], today)][:DIGEST_SIZE]
     tomorrow = (now.astimezone(RIYADH).date() + timedelta(days=1)).isoformat()
     ending = (db.client().table("offers_view").select("restaurant_name,description_ar,ends_on")
               .eq("is_favorite", True).eq("ends_on", tomorrow).execute().data or [])

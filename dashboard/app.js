@@ -1,5 +1,5 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { normAr, payOf, savingOf, payForOrder, trustOf, hostOf, daysLeft, isStale, foldShops, SORTS } from "./logic.js";
+import { normAr, payOf, savingOf, payForOrder, trustOf, hostOf, daysLeft, isStale, foldShops, SORTS, WEEK, weekday, waitDays, daysText } from "./logic.js";
 
 const CFG = window.RADAR_CONFIG || {};
 const $ = (s) => document.querySelector(s);
@@ -152,12 +152,14 @@ function endsText(o) {
   if (d == null) return "";
   return d <= 0 ? "ينتهي اليوم" : d === 1 ? "ينتهي بكرة" : d <= 10 ? `باقي ${d === 2 ? "يومين" : `${d} أيام`}` : "";
 }
+const dayNote = (o) => { const d = daysText(o); return !d ? "" : waitDays(o) ? `<span class="soon">${ic("clock")}${d}، مو اليوم</span>` : `<span>${ic("clock")}${d}</span>`; };
 const heart = (o) => { const on = state.saved.has(o.id);
   return `<button class="heart ${on ? "on" : ""}" type="button" data-save="${o.id}" aria-pressed="${on}" aria-label="${on ? "شيل من المحفوظة" : "احفظ العرض"}">${ic("heart")}</button>`; };
 
 function card(o, more = 0) {
   const km = state.km.get(o.id), ends = endsText(o);
   const notes = [
+    dayNote(o),
     trustBadge(o),
     ends ? `<span class="soon">${ic("clock")}${ends}</span>` : "",
     km != null ? `<span>${ic("pin")}${km.toFixed(1)} كم</span>` : "",
@@ -235,6 +237,7 @@ function openOffer(id, again = false) {
       <div><h2 id="offerTitle">${esc(titleFor(o))}</h2><p class="muted">${esc(CAT[catOf(o)]?.label || "")}</p></div>
       <button class="icon-btn" type="button" data-close aria-label="إغلاق">${ic("x")}</button></div>
     <p class="o-desc">${esc(o.description_ar)}</p>
+    ${waitDays(o) ? `<p class="notday">${ic("clock")}<span><b>مو اليوم.</b> العرض ${daysText(o)}، واليوم ${WEEK[weekday()]}. تأكد من المحل إنه يتكرر.</span></p>` : ""}
     <div class="o-price">${priceTag(o)}${s ? `<p><b>توفّر ${money(s.sar)} ريال</b><span class="muted">${s.pct}% أقل، حسب كلام المحل</span></p>`
       : pay == null ? `<p class="muted">السعر النهائي يعتمد على اللي تشتريه</p>` : ""}</div>
     ${canCalc ? `<div class="calc"><label for="calcIn">كم قيمة طلبك؟</label><div class="calc-row"><input type="number" id="calcIn" inputmode="decimal" min="1" placeholder="100"><output id="calcOut" for="calcIn">اكتب المبلغ وأحسب لك</output></div></div>` : ""}
@@ -314,7 +317,7 @@ async function markEnded(id) {
 }
 // "اختر لي": one food offer with a real price, within the budget.
 function pickForMe() {
-  const pool = state.all.filter((o) => { const { pay, from } = payOf(o); return FOOD_CATS.has(catOf(o)) && pay > 0 && !from && pay <= (state.budget ?? 40) && o.id !== openId && visible(o); });
+  const pool = state.all.filter((o) => { const { pay, from } = payOf(o); return FOOD_CATS.has(catOf(o)) && pay > 0 && !from && pay <= (state.budget ?? 40) && o.id !== openId && visible(o) && !waitDays(o); });
   if (!pool.length) return toast("ما لقيت أكل بسعر واضح بهالميزانية");
   openOffer(pool[Math.floor(Math.random() * pool.length)].id, true);
 }
@@ -322,7 +325,7 @@ function pickForMe() {
 // ───────────────────────── finding ─────────────────────────
 // Arabic counting: عرض واحد، عرضين، 3 عروض، 11 عرض
 const countLabel = (n) => (n === 1 ? "عرض واحد" : n === 2 ? "عرضين" : `${n} ${n % 100 >= 3 && n % 100 <= 10 ? "عروض" : "عرض"}`);
-const visible = (o) => !state.gone.has(o.id) && !isStale(o) && !((daysLeft(o) ?? 0) < 0);
+const visible = (o) => !state.gone.has(o.id) && !isStale(o) && !((daysLeft(o) ?? 0) < waitDays(o) && o.ends_on);   // over, or over before its next day comes
 // A chain-wide offer (city unknown) runs in every city, so a city filter keeps it.
 function keep(o) {
   const cards = myCards();
@@ -414,7 +417,8 @@ async function refresh() {
 }
 const refreshSoon = debounce(refresh, 300);
 
-/** The offers for what's on screen now: {list, related, unpriced}. */
+const waitDays0 = (o) => waitDays(o) > 0;   // runs on other days, not today
+/** The offers for what's on screen now: {list, related, unpriced, later}. */
 function choose() {
   const q = state.query, wc = wordCategory(q);
   let list = state.all.filter((o) => keep(o) && (!state.found || state.found.has(o.id))), related = [];
@@ -441,15 +445,16 @@ function choose() {
     const one = (o) => { const k = `${normAr(o.restaurant_name)}|${o.promo_code}`; return o.promo_code && !seen.has(k) && seen.add(k); };
     list = list.sort(SORTS.best).filter(one); related = [];
   }
-  let unpriced = [];
+  let unpriced = [], later = [];
   if (state.budget != null) {
     const fits = (o) => { const { pay } = payOf(o); return pay != null && pay <= state.budget; };
     unpriced = list.filter((o) => payOf(o).pay == null);
     list = list.filter(fits); related = related.filter(fits);
   }
   const by = state.near && state.sort === "best" ? (a, b) => state.km.get(a.id) - state.km.get(b.id) : SORTS[state.sort] || SORTS.best;
-  const sort = (x) => x.sort((a, b) => (first ? first(b) - first(a) : 0) || by(a, b));
-  return { list: sort(list), related: sort(related).slice(0, 8), unpriced: sort(unpriced) };
+  if (!q && state.view === "home") { later = list.filter(waitDays0); list = list.filter((o) => !waitDays0(o)); }
+  const sort = (x) => x.sort((a, b) => waitDays0(a) - waitDays0(b) || (first ? first(b) - first(a) : 0) || by(a, b));
+  return { list: sort(list), related: sort(related).slice(0, 8), unpriced: sort(unpriced), later: later.sort((a, b) => waitDays(a) - waitDays(b) || by(a, b)) };
 }
 
 const filterCount = () => [state.city, state.near, state.onlyFav, state.official, state.noBank, state.priced].filter(Boolean).length;
@@ -463,7 +468,7 @@ const RAILS = [
   ["من المواقع الرسمية", (o) => trustOf(o) === "official", SORTS.best, () => { state.official = true; syncFilters(); }],
 ];
 function rails() {
-  const pool = state.all.filter(keep);
+  const pool = state.all.filter((o) => keep(o) && !waitDays(o));
   return RAILS.map(([title, test, by], i) => {
     const list = foldShops(pool.filter(test).sort(by), 1).slice(0, 8);
     return list.length < 3 ? "" : `<section class="rail"><div class="rail-head"><h2>${title}</h2><button type="button" class="link" data-rail="${i}">الكل</button></div>
@@ -480,7 +485,7 @@ function render() {
   document.body.dataset.view = state.view;
   document.querySelectorAll("[data-tab]").forEach((b) => (b.dataset.tab === state.view ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current")));
   if (state.view === "saved") return renderSaved();
-  const { list, related, unpriced } = choose();
+  const { list, related, unpriced, later } = choose();
   state.offers = list;
   const home = isHome();
   $("#rails").innerHTML = home ? rails() : "";
@@ -492,6 +497,10 @@ function render() {
   $("#offers").innerHTML = folded.length ? folded.slice(0, state.shown).map(draw).join("") : emptyHtml();
   $("#moreBtn").hidden = folded.length <= state.shown;
   $("#related").innerHTML = related.length ? `<h2>قريب من اللي تبيه</h2><div class="offers">${related.map((o) => card(o)).join("")}</div>` : "";
+  $("#laterBox").hidden = !later.length;
+  if (later.length && !list.length) $("#laterBox").open = true;
+  $("#laterCount").textContent = `(${later.length})`;
+  $("#later").innerHTML = later.map((o) => card(o)).join("");
   $("#unpricedBox").hidden = !unpriced.length;
   $("#unpricedCount").textContent = `(${unpriced.length})`;
   $("#unpriced").innerHTML = foldShops(unpriced, 1).slice(0, 30).map(({ o, more }) => card(o, more)).join("");
@@ -514,7 +523,7 @@ function renderSaved() {
   $("#offers").innerHTML = list.length ? list.map((o) => card(o)).join("")
     : `<div class="empty">${ic("heart")}<b>ما حفظت شي للحين</b>اضغط القلب على أي عرض وتلقاه هنا.</div>`;
   if (over > 0) $("#offers").insertAdjacentHTML("beforeend", `<p class="hint">${countLabel(over)} من المحفوظة انتهى. <button class="link" type="button" data-clean>شيلها</button></p>`);
-  $("#related").innerHTML = ""; $("#moreBtn").hidden = $("#unpricedBox").hidden = $("#seekBar").hidden = true;
+  $("#related").innerHTML = ""; $("#moreBtn").hidden = $("#laterBox").hidden = $("#unpricedBox").hidden = $("#seekBar").hidden = true;
 }
 
 function emptyHtml() {

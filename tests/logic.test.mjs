@@ -1,9 +1,16 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 const src = readFileSync(new URL("../dashboard/logic.js", import.meta.url), "utf8");
-const { payOf, savingOf, payForOrder, trustOf, voiceOf, foldShops, isStale, daysLeft } =
+const { payOf, savingOf, payForOrder, trustOf, voiceOf, foldShops, isStale, daysLeft, daysOf, daysText, waitDays } =
   await import("data:text/javascript;base64," + Buffer.from(src).toString("base64"));
 const o = (x) => ({ offer_type: "percent", description_ar: "", ...x });
+const dayCases = JSON.parse(readFileSync(new URL("./day_cases.json", import.meta.url), "utf8"));
+for (const [text, want] of dayCases) assert.deepEqual(daysOf(o({ description_ar: text }))?.sort() ?? null, want, text);
+const thu = Date.parse("2026-12-24T11:00:00Z");
+assert.equal(waitDays(o({ description_ar: "بـ 16 ريال يوم الأحد" }), thu), 3);
+assert.equal(waitDays(o({ description_ar: "خصم من الأحد إلى الخميس" }), thu), 0);
+assert.equal(waitDays(o({ description_ar: "خصم يوم الخميس" }), Date.parse("2026-12-24T22:00:00Z")), 6);   // already Friday in Riyadh
+assert.equal(daysText(o({ description_ar: "من السبت إلى الخميس" })), "السبت إلى الخميس");
 const cases = [
   [{ discount_percent: 50, description_ar: "خصم 50% على جميع الكنب" }, null],
   [{ discount_percent: 33, price_after: 3.99, description_ar: "خصم 33% على بصل أحمر" }, 3.99],

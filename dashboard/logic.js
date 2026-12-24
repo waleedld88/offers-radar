@@ -74,6 +74,40 @@ export function trustOf(o) {
   return new Set(urls.map(voiceOf)).size >= 2 ? "several" : "single";
 }
 
+// ── days of the week (same rules as pipeline/days.py) ──
+export const WEEK = ["الأحد", "الإثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"];   // 0 = Sunday
+const NAMES = ["احد", "اثنين", "ثلاثاء", "اربعاء", "خميس", "جمعه", "سبت"];
+const D = `(${NAMES.join("|")})(?![ء-ي])`;
+const EXCEPT = new RegExp(`(عدا|باستثناء|ما ?عدا) (يوم |ايام |يومي )?ال${D}`);
+const RANGE = new RegExp(`ال${D} ?(?:(?:الي|حتي|لغايه|-) ?(?:يوم )?ال|لل)${D}`, "g");
+const UNTIL = new RegExp(`(حتي|لغايه|ينتهي|تنتهي|الي) (يوم )?ال${D}`, "g");
+const ONE = new RegExp(`(?:(?:^| )[بلو]?(?:يوم|يومي|ايام|عرض|عروض|كل) ?ال|(?<=[ء-ي]) ?و ?ال)${D}`, "g");
+/** Weekdays the offer is limited to (0 = Sunday), sorted from the first one; null = no such limit. */
+export function daysOf(o) {
+  let t = normAr(o.description_ar).replace(/الجمعه (البيضاء|السوداء|الصفراء)/g, " ");
+  if (EXCEPT.test(t)) return null;
+  const days = new Set();
+  t = t.replace(RANGE, (_, a, b) => {
+    const i = NAMES.indexOf(a), n = (NAMES.indexOf(b) - i + 7) % 7;
+    for (let k = 0; k <= n; k++) days.add((i + k) % 7);
+    return " ";
+  }).replace(UNTIL, " ");
+  for (const m of t.matchAll(ONE)) days.add(NAMES.indexOf(m[1]));
+  return days.size && days.size < 7 ? [...days] : null;
+}
+export const weekday = (now = Date.now()) => new Date(now + 3 * 36e5).getUTCDay();   // in Riyadh
+/** Days until it next runs: 0 = today (or no day limit). */
+export function waitDays(o, now = Date.now()) {
+  const days = daysOf(o), today = weekday(now);
+  return days ? Math.min(...days.map((d) => (d - today + 7) % 7)) : 0;
+}
+/** "يوم الأحد", "الأحد والإثنين", "الأحد إلى الخميس" */
+export function daysText(o) {
+  const d = daysOf(o); if (!d) return "";
+  const run = d.length > 2 && d.every((x, i) => !i || x === (d[i - 1] + 1) % 7);
+  return d.length === 1 ? `يوم ${WEEK[d[0]]}` : run ? `${WEEK[d[0]]} إلى ${WEEK[d.at(-1)]}` : d.map((x) => WEEK[x]).join(" و");
+}
+
 // ── order ──
 export const SORTS = {
   best: (a, b) => score(b) - score(a),
