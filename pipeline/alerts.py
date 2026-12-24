@@ -13,7 +13,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 
 from common import config, db
-from pipeline import notify
+from pipeline import notify, prices
 
 log = logging.getLogger("radar")
 RIYADH = timezone(timedelta(hours=3), "Asia/Riyadh")   # Saudi Arabia: UTC+3 all year, no daylight saving
@@ -129,9 +129,10 @@ def load_settings() -> dict:
 
 
 def within_budget(st: dict, budget: float, query: str | None = None) -> list[dict]:
-    return db.client().rpc("offers_within_budget", {
+    rows = db.client().rpc("offers_within_budget", {
         "p_budget": budget, "p_query": query, "p_cards": st["cards"],
         "p_lat": st["lat"], "p_lon": st["lon"], "p_max_km": st["max_km"]}).execute().data or []
+    return [r for r in rows if prices.fits(r["offer"], budget)]   # "50% off sofas" is not a 20-riyal deal
 
 
 def in_quiet_hours(now: datetime, quiet: tuple) -> bool:

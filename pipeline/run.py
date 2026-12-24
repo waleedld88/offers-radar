@@ -15,7 +15,7 @@ from pipeline import alerts, process
 COLLECTORS = {"rss": "collectors.rss", "search": "collectors.search", "telegram": "collectors.telegram_mtproto",
               "telegram_web": "collectors.telegram_web", "coupons": "collectors.coupons",
               "apify": "collectors.apify", "chain_sites": "collectors.chain_sites",
-              "live_search": "collectors.live_search"}
+              "live_search": "collectors.live_search", "link_check": "collectors.link_check"}
 
 
 def collect(name: str) -> None:

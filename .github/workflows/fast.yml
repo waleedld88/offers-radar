@@ -64,5 +64,8 @@ jobs:
       - name: تيك توك وانستقرام وإكس
         continue-on-error: true
         run: python -m pipeline.run collect apify
+      - name: فحص روابط العروض (مرة باليوم)
+        continue-on-error: true
+        run: python -m pipeline.run collect link_check
       - name: قراءة العروض بالذكاء الاصطناعي
         run: python -m pipeline.run process

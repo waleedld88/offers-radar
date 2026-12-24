@@ -74,18 +74,23 @@ def clear_banners(page) -> None:
 OFFER_LINK = re.compile(r"offer|promo|deal|discount|coupon|عرض|عروض|العروض|خصم|خصوم", re.I)
 
 
-def allowed(url: str) -> bool:
-    """Respect the site's robots.txt (no file or unreadable = allowed, as browsers do)."""
+def robots_rules(url: str):
+    """The site's robots.txt as a yes/no test for its pages (no file or unreadable = allowed, as browsers do)."""
     root = f"{urlparse(url).scheme}://{urlparse(url).netloc}"
     try:
         r = safe_get(root + "/robots.txt", timeout=10, headers={"User-Agent": UA})
     except UnsafeURL:
-        return False                                      # robots.txt redirects to an internal address
+        return lambda _u: False                           # robots.txt redirects to an internal address
     except httpx.HTTPError:                               # includes 4xx/5xx
-        return True
+        return lambda _u: True
     rp = RobotFileParser()
     rp.parse(r.text.splitlines())
-    return rp.can_fetch("*", url)
+    return lambda u: rp.can_fetch("*", u)
+
+
+def allowed(url: str) -> bool:
+    """Respect the site's robots.txt."""
+    return robots_rules(url)(url)
 
 
 def offers_link(base: str, links: list[tuple[str, str]]) -> str | None:

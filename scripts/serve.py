@@ -86,6 +86,8 @@ SECURITY_HEADERS = {   # same as dashboard/vercel.json
 
 
 class Handler(SimpleHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"   # keep the connection open: closing it right after a big file cut the end off
+
     def end_headers(self):
         for k, v in SECURITY_HEADERS.items():
             self.send_header(k, v)

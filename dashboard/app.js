@@ -1,4 +1,5 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { normAr, payOf, savingOf, payForOrder, trustOf, hostOf, daysLeft, isStale, foldShops, SORTS } from "./logic.js";
 
 const CFG = window.RADAR_CONFIG || {};
 const $ = (s) => document.querySelector(s);
@@ -58,6 +59,8 @@ const CATS = [
   ["other", "أخرى", "🏷️", []],
 ];
 const CAT = Object.fromEntries(CATS.map(([id, label, emoji]) => [id, { label, emoji }]));
+const SHORT = { cafes: "كافيهات", delivery: "توصيل", groceries: "مقاضي", cinema: "سينما", streaming: "اشتراكات", events: "فعاليات", electronics: "إلكترونيات",
+  fashion: "أزياء وعطور", home: "أثاث", travel: "سفر", telecom: "اتصالات", cars: "سيارات", health: "صحة", kids: "أطفال" };
 const FOOD_CATS = new Set(["restaurants", "cafes", "delivery"]);
 const catOf = (o) => o.category || "restaurants";
 // «افلام», «سوبرماركت»: a whole category, so search by its words (never as one shop's name)
@@ -70,95 +73,44 @@ const CARDS = { alrajhi: "الراجحي", snb: "الأهلي", riyad_bank: "ب�
   bsf: "الفرنسي BSF", meem: "ميم", enbd: "الإمارات دبي الوطني", fab: "أبوظبي الأول", barq: "برق",
   alinma: "الإنماء", albilad: "البلاد", stc_bank: "STC Bank", urpay: "urpay", mokafaa: "مكافأة",
   qitaf: "قطاف", tamara: "تمارا", tabby: "تابي", mada: "مدى", visa: "فيزا", mastercard: "ماستركارد", apple_pay: "Apple Pay" };
-const PLATFORM = { google_news: "أخبار", google_alerts: "تنبيهات قوقل", web_search: "ويب", instagram: "انستقرام",
-  tiktok: "تيك توك", x: "إكس", telegram: "تيليقرام", snapchat: "سناب", manual: "يدوي", other: "أخرى" };
 const CITY = { riyadh: "الرياض", tabuk: "تبوك" };
 
 const ALL_BUDGET = 100000;
+const store = {   // small things kept on this device only
+  get(k, d) { try { return JSON.parse(localStorage.getItem(`radar:${k}`)) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(`radar:${k}`, JSON.stringify(v)); } catch { /* private mode */ } },
+};
 const state = {
-  budget: null,
-  query: "", city: "", near: null, onlyFav: false, cat: "",
-  owner: false, settings: {}, offers: [], unclear: [],
+  view: "home",     // home | saved | codes
+  budget: null, query: "", city: store.get("city", ""), near: null, onlyFav: false, cat: "",
+  official: false, noBank: false, priced: false, sort: "best", shown: 20,
+  owner: false, settings: {}, all: [], offers: [], byId: new Map(), km: new Map(), found: null, loaded: false,
+  saved: new Set(store.get("saved", [])), gone: new Set(store.get("gone", [])), uses: store.get("uses", []),
   pulling: false,   // a search is running now: an empty list means "not yet", not "nothing"
 };
+const myCards = () => (state.owner ? state.settings.my_cards : store.get("cards", [])) || [];
 
 // ───────────────────────── helpers ─────────────────────────
-function toast(msg) {
+function toast(msg, undo) {
   const t = $("#toast");
   t.textContent = msg; t.hidden = false;
-  clearTimeout(toast.t); toast.t = setTimeout(() => (t.hidden = true), 2600);
+  if (undo) { const b = document.createElement("button"); b.type = "button"; b.textContent = "تراجع"; b.onclick = () => { t.hidden = true; undo(); }; t.append(b); }
+  (document.querySelector("dialog[open]") || document.body).append(t);   // an open sheet covers everything else
+  clearTimeout(toast.t); toast.t = setTimeout(() => (t.hidden = true), undo ? 6000 : 2600);
 }
-const normAr = (s) => String(s || "").toLowerCase().replace(/[أإآ]/g, "ا").replace(/ة/g, "ه").replace(/ى/g, "ي")
-  .replace(/[\u064B-\u0652\u0640]/g, "").replace(/\s+/g, " ").trim();
 function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
 function ago(iso) {
   const m = Math.round((Date.now() - new Date(iso)) / 60000);
   if (m < 1) return "الحين"; if (m < 60) return `قبل ${m} دقيقة`;
   const h = Math.round(m / 60); if (h < 24) return `قبل ${h} ساعة`;
-  return `قبل ${Math.round(h / 24)} يوم`;
+  const d = Math.round(h / 24); return d === 1 ? "أمس" : d === 2 ? "قبل يومين" : `قبل ${d} ${d <= 10 ? "أيام" : "يوم"}`;
 }
 function openSheet(id) { const d = $(id); if (!d.open) d.showModal(); }
 document.querySelectorAll("dialog").forEach((d) => {
   d.addEventListener("click", (e) => { if (e.target === d || e.target.closest("[data-close]")) d.close(); });
 });
 
-// ───────────────────────── offers ─────────────────────────
-function tagsFor(o) {
-  // Printed like the notes at the foot of a receipt: one icon + short label, no boxes.
-  const t = [];
-  if (o.new_today) t.push(["جديد اليوم", "", "new"]);
-  if (!state.cat && !FOOD_CATS.has(catOf(o)) && CAT[catOf(o)]) t.push([`${CAT[catOf(o)].emoji} ${CAT[catOf(o)].label}`, "", "cat"]);
-  if (o.new_users_only) t.push(["لأول طلب فقط", "user"]);
-  if (!DELIVERY[o.channel] && (o.app_only || o.channel === "restaurant_app")) t.push([FOOD_CATS.has(catOf(o)) ? "من تطبيق المطعم" : "من تطبيقهم", "phone"]);
-  else if (o.channel === "in_store") t.push(["في الفرع فقط", "bag"]);
-  // delivery apps (jahez, keeta…) are named on the order button, so no label here
-  if (o.payment_method) t.push([`بطاقة ${CARDS[o.payment_method] || o.payment_method}`, "card"]);
-  if (o.birthday_reward) t.push(["هدية يوم الميلاد", "gift"]);
-  if (o.min_order) t.push([`الحد الأدنى ${money(o.min_order)} ريال`, "bag"]);
-  if (o.possible_duplicate) t.push(["ممكن مكرر", "alert", "warn"]);
-  return t.map(([x, i, c]) => `<span class="tag ${c || ""}">${i ? ic(i) : ""}${esc(x)}</span>`).join("");
-}
-
-// Receipt lines: what you order, what comes off, and the total you pay (highlighted), plus a savings stamp.
-const line = (label, value, cls = "") => `<div class="ln ${cls}"><span>${label}</span><i></i><span class="num">${value}</span></div>`;
-const minus = (x) => `<bdi dir="ltr">−${money(x)}</bdi> <small>ريال</small>`;
-const stamp = (save) => save > 0
-  ? `<span class="save" aria-label="توفّر ${money(save)} ريال"><small>توفّر</small><b>${money(save)}</b><small>ريال</small></span>` : "";
-function priceFor(o, row) {
-  if (state.budget == null) {
-    if (o.offer_type === "percent" && o.discount_percent != null) {
-      const cap = o.max_discount != null ? `<div class="lines">${line("بحد أقصى للخصم", `${money(o.max_discount)} <small>ريال</small>`)}</div>` : "";
-      return `<div class="price">${cap}
-        <div class="total"><span class="pay-label">الخصم</span><div class="big"><b>${money(o.discount_percent)}%</b></div></div></div>`;
-    }
-    if (o.offer_type === "amount_off" && o.discount_amount != null) {
-      return `<div class="price">
-        <div class="total"><span class="pay-label">الخصم</span><div class="big"><b>${money(o.discount_amount)}</b><span>ريال</span></div></div></div>`;
-    }
-  }
-  let maxOrder = Number(row?.max_order_value), save = Number(row?.you_save || 0);
-  if (state.budget != null && ["percent", "amount_off"].includes(o.offer_type) && maxOrder) {
-    // Show a whole-riyal order (33, not 33.33): nobody orders 33.33. Recompute the discount for it.
-    if (o.offer_type === "percent" && o.discount_percent && !Number.isInteger(maxOrder)) {
-      maxOrder = Math.floor(maxOrder);
-      save = Math.min(maxOrder * Number(o.discount_percent) / 100, o.max_discount != null ? Number(o.max_discount) : Infinity);
-    }
-    const pay = maxOrder - save;
-    return `<div class="price">
-      <div class="lines">${line("وتطلب بقيمة", `${money(maxOrder)} <small>ريال</small>`)}
-        ${save > 0 ? line("الخصم", minus(save), "minus") : ""}</div>
-      <div class="total"><span class="pay-label">تدفع</span><div class="big"><b>${money(pay)}</b><span>ريال</span></div>${stamp(save)}</div></div>`;
-  }
-  if (o.price_after != null) {
-    const save = o.price_before ? Number(o.price_before) - Number(o.price_after) : 0;
-    return `<div class="price">
-      ${o.price_before ? `<div class="lines">${line("السعر قبل", `<s>${money(o.price_before)}</s> <small>ريال</small>`)}</div>` : ""}
-      <div class="total"><span class="pay-label">تدفع</span><div class="big"><b>${money(o.price_after)}</b><span>ريال</span></div>${stamp(save)}</div></div>`;
-  }
-  return "";
-}
-
-// Where to order. Main sites only: on a phone with the app installed, most of these open the app.
+// ───────────────────────── one offer ─────────────────────────
 const DELIVERY = {
   jahez: ["جاهز", "https://www.jahez.net/"], hungerstation: ["هنقرستيشن", "https://hungerstation.com/"],
   keeta: ["كيتا", "https://www.keeta-global.com/"], mrsool: ["مرسول", "https://mrsool.co/"],
@@ -166,8 +118,8 @@ const DELIVERY = {
   thechefz: ["ذا شفز", "https://thechefz.co/"],
 };
 const isHttp = (u) => /^https?:\/\//i.test(u || "");
-const hostOf = (u) => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return ""; } };
 const OS = /iphone|ipad|ipod/i.test(navigator.userAgent) ? "ios" : /android/i.test(navigator.userAgent) ? "android" : "";
+const CATICON = (id) => ic(`c-${CAT[id] ? id : "other"}`);
 
 // A delivery-app-wide offer ("50% off on Keeta") has no single restaurant: name it after the app.
 function titleFor(o) {
@@ -178,84 +130,208 @@ function titleFor(o) {
   return unknown ? (FOOD_CATS.has(catOf(o)) ? "مطعم" : CAT[catOf(o)]?.label || "عرض") : n;
 }
 
+// The price tag. Yellow = a price you can count on; outlined = only a discount, the price depends on what you buy.
+const upTo = (o) => /حتى|تصل|يصل/.test(o.description_ar || "");
+function priceTag(o) {
+  const { pay, from } = payOf(o);
+  if (pay === 0) return `<div class="tagp"><b class="word">مجاني</b></div>`;
+  if (pay != null) {
+    const s = savingOf(o);
+    return `<div class="tagp">${from ? "<small>من</small>" : ""}<b>${money(pay)}</b><small>ريال</small>${s ? `<s>${money(o.price_before)}</s>` : ""}</div>`;
+  }
+  if (o.discount_percent != null) return `<div class="tagp off"><small>${upTo(o) ? "خصم حتى" : "خصم"}</small><b dir="ltr">${money(o.discount_percent)}%</b></div>`;
+  if (o.discount_amount != null) return `<div class="tagp off"><small>خصم</small><b>${money(o.discount_amount)}</b><small>ريال</small></div>`;
+  if (o.offer_type === "bogo") return `<div class="tagp off"><b dir="ltr">1+1</b></div>`;
+  if (o.offer_type === "free_item") return `<div class="tagp off"><b class="word">هدية</b></div>`;
+  return `<div class="tagp off"><b class="word">عرض</b></div>`;
+}
+const TRUST = { official: ["رسمي", "shield"], several: ["أكثر من مصدر", "check"], single: ["مصدر واحد", "alert"] };
+const trustBadge = (o) => { const t = trustOf(o); return `<span class="trust ${t}">${ic(TRUST[t][1])}${TRUST[t][0]}</span>`; };
+function endsText(o) {
+  const d = daysLeft(o);
+  if (d == null) return "";
+  return d <= 0 ? "ينتهي اليوم" : d === 1 ? "ينتهي بكرة" : d <= 10 ? `باقي ${d === 2 ? "يومين" : `${d} أيام`}` : "";
+}
+const heart = (o) => { const on = state.saved.has(o.id);
+  return `<button class="heart ${on ? "on" : ""}" type="button" data-save="${o.id}" aria-pressed="${on}" aria-label="${on ? "شيل من المحفوظة" : "احفظ العرض"}">${ic("heart")}</button>`; };
+
+function card(o, more = 0) {
+  const km = state.km.get(o.id), ends = endsText(o);
+  const notes = [
+    trustBadge(o),
+    ends ? `<span class="soon">${ic("clock")}${ends}</span>` : "",
+    km != null ? `<span>${ic("pin")}${km.toFixed(1)} كم</span>` : "",
+    o.promo_code ? `<span>${ic("ticket")}كود</span>` : "",
+    o.payment_method ? `<span>${ic("card")}${esc(CARDS[o.payment_method] || o.payment_method)}</span>` : "",
+    o.new_users_only ? `<span>${ic("user")}أول طلب</span>` : "",
+  ].join("");
+  return `<article class="card" id="card-${o.id}">
+    <span class="tile" data-cat="${esc(catOf(o))}">${CATICON(catOf(o))}</span>
+    <div class="body">
+      <h3><button class="hit" type="button" data-open="${o.id}">${esc(titleFor(o))}</button></h3>
+      <p class="desc">${esc(o.description_ar)}</p>
+      <div class="notes">${notes}</div>
+    </div>
+    <div class="side">${priceTag(o)}${heart(o)}</div>
+    ${more ? `<button class="more-shop" type="button" data-shop="${esc(o.restaurant_name)}">وعنده بعد ${countLabel(more)}: شوف كل عروض ${esc(titleFor(o))}${ic("chev")}</button>` : ""}
+  </article>`;
+}
+
+// Where to order. Main sites only: on a phone with the app installed, most of these open the app.
 function orderAction(o) {
   const name = titleFor(o).startsWith("كل المطاعم") ? "المطعم" : titleFor(o);
   const delivery = DELIVERY[o.channel];
   const viaApp = o.app_only || o.channel === "restaurant_app";
+  const go = FOOD_CATS.has(catOf(o)) ? "اطلب من" : "افتح";
   // A delivery-app offer whose link is only a tweet/article: the app itself is the better button.
-  const linkIsElsewhere = delivery && isHttp(o.order_url) && !o.order_url.includes(new URL(delivery[1]).hostname.replace(/^www\./, ""));
+  const linkIsElsewhere = delivery && isHttp(o.order_url) && !o.order_url.includes(hostOf(delivery[1]));
   if (isHttp(o.order_url) && !linkIsElsewhere) {
     // Name the place only when the link really goes there (a news article is just "the offer's link").
-    const host = (() => { try { return new URL(o.order_url).hostname.replace(/^www\./, ""); } catch { return ""; } })();
-    const sameHost = (u) => { try { return !!host && new URL(u).hostname.replace(/^www\./, "") === host; } catch { return false; } };
+    const host = hostOf(o.order_url);
+    const sameHost = (u) => !!host && hostOf(u) === host;
     if (delivery && sameHost(delivery[1])) return { url: o.order_url, label: `اطلب من ${delivery[0]}` };
-    if (viaApp && /^(apps\.apple\.com|play\.google\.com)$/.test(host)) {
-      return { url: o.order_url, label: `افتح تطبيق ${name}` };
-    }
-    if (o.restaurant_website && sameHost(o.restaurant_website)) return { url: o.order_url, label: `اطلب من موقع ${name}`, dest: host };
+    if (viaApp && /^(apps\.apple\.com|play\.google\.com)$/.test(host)) return { url: o.order_url, label: `افتح تطبيق ${name}` };
+    if (o.restaurant_website && sameHost(o.restaurant_website)) return { url: o.order_url, label: `${go} موقع ${name}`, dest: host };
     return { url: o.order_url, label: "افتح رابط العرض", dest: host };   // a scraped link: show where it really goes
   }
   if (delivery) return { url: delivery[1], label: `اطلب من ${delivery[0]}`, hint: name === "المطعم" ? "" : `ابحث عن ${name} داخل التطبيق` };
   if (viaApp) {
-    const store = OS === "ios" ? o.restaurant_app_ios : OS === "android" ? o.restaurant_app_android
+    const app = OS === "ios" ? o.restaurant_app_ios : OS === "android" ? o.restaurant_app_android
       : o.restaurant_app_ios || o.restaurant_app_android;
-    if (isHttp(store)) return { url: store, label: `حمّل تطبيق ${name}` };
+    if (isHttp(app)) return { url: app, label: `حمّل تطبيق ${name}` };
     if (isHttp(o.restaurant_website)) return { url: o.restaurant_website, label: `موقع ${name}`, dest: hostOf(o.restaurant_website) };
     return { url: `https://www.google.com/search?q=${encodeURIComponent(`تطبيق ${name}`)}`, label: `دوّر على تطبيق ${name}` };
   }
-  if (isHttp(o.restaurant_website)) return { url: o.restaurant_website, label: `اطلب من موقع ${name}`, dest: hostOf(o.restaurant_website) };
+  if (isHttp(o.restaurant_website)) return { url: o.restaurant_website, label: `${go} موقع ${name}`, dest: hostOf(o.restaurant_website) };
   const post = (o.sources || []).find((s) => isHttp(s.url));
-  if (post) return { url: post.url, label: `شوف الإعلان على ${PLATFORM[post.platform] || "المصدر"}` };
+  if (post) return { url: post.url, label: "شوف الإعلان الأصلي", dest: hostOf(post.url) };
   return null;
 }
 
-function card(o, row = null) {
-  const dist = row?.distance_km;
-  const sources = (o.sources || []).filter((s, i, all) => /^https?:\/\//i.test(s.url || "")
-      && all.findIndex((x) => x.url === s.url) === i)   // one link per page (coupon sites repeat it)
-    .map((s) => `<a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(PLATFORM[s.platform] || s.platform)}</a>`).join(" · ");
-  const meta = [
-    CITY[o.city] ? `${ic("pin")}${CITY[o.city]}${dist != null ? ` · ${dist.toFixed(1)} كم` : ""}` : "",
-    o.ends_on ? `${ic("clock")}ينتهي ${esc(o.ends_on)}` : "",
-    sources ? `المصدر: ${sources}` : "",
-  ].filter(Boolean).map((x) => `<span>${x}</span>`).join("");
-  const code = o.promo_code
-    ? `<button class="code" data-copy="${esc(o.promo_code)}" aria-label="انسخ الكود ${esc(o.promo_code)}">
-        <span class="code-k">الكود</span><b dir="ltr">${esc(o.promo_code)}</b><span class="code-a">${ic("copy")}انسخ</span></button>` : "";
-  const star = o.restaurant_id
-    ? `<button class="star ${o.is_favorite ? "on" : ""}" data-fav="${o.restaurant_id}" aria-pressed="${!!o.is_favorite}"
-         aria-label="${o.is_favorite ? "شيل من المفضلة" : "أضف للمفضلة"}">${ic("star")}</button>` : "";
-  const tags = tagsFor(o);
-  const act = orderAction(o);
-  const order = act
-    ? `<a class="order" href="${esc(act.url)}" target="_blank" rel="noopener">
-        <span>${ic("bag")}${esc(act.label)}</span><span class="order-go" aria-hidden="true">←</span></a>
-       ${act.hint ? `<p class="order-hint">${esc(act.hint)}</p>` : ""}
-       ${act.dest ? `<p class="order-hint">يفتح: <bdi dir="ltr">${esc(act.dest)}</bdi></p>` : ""}` : "";
-  return `<article class="card ${o.is_favorite ? "fav" : ""}" id="offer-${o.id}" data-i="${Math.min(card.i++, 8)}">
-    ${o.is_favorite ? `<span class="ribbon">${ic("star")}من مفضلتك</span>` : ""}
-    <div class="paper">
-      <div class="card-top"><div><h3 class="rest">${esc(titleFor(o))}</h3>
-        <p class="desc">${esc(o.description_ar)}</p></div>${star}</div>
-      ${priceFor(o, row)}
-      ${tags ? `<div class="tags">${tags}</div>` : ""}
-      ${code}
-      ${order}
-      ${meta ? `<div class="meta">${meta}</div>` : ""}
+// ───────────────────────── the offer's own sheet ─────────────────────────
+let openId = null;
+function openOffer(id, again = false) {
+  const o = state.byId.get(Number(id)); if (!o) return toast("هالعرض ما عاد موجود");
+  openId = o.id;
+  const act = orderAction(o), s = savingOf(o), { pay } = payOf(o), t = trustOf(o);
+  const links = (o.sources || []).filter((x, i, a) => isHttp(x.url) && a.findIndex((y) => y.url === x.url) === i);
+  const canCalc = ["percent", "amount_off"].includes(o.offer_type) && (o.discount_percent || o.discount_amount) && !(Number(o.price_after) > 0) && !upTo(o);
+  const rules = [
+    o.min_order ? `الحد الأدنى للطلب ${money(o.min_order)} ريال` : "",
+    o.max_discount ? `أقصى خصم ${money(o.max_discount)} ريال` : "",
+    o.payment_method ? `لازم تدفع بـ${CARDS[o.payment_method] || o.payment_method}` : "",
+    o.new_users_only ? "لأول طلب فقط" : "",
+    o.channel === "in_store" ? "في الفرع فقط" : o.app_only || o.channel === "restaurant_app" ? "من التطبيق فقط" : "",
+    o.birthday_reward ? "هدية يوم الميلاد" : "",
+    CITY[o.city] ? `في ${CITY[o.city]}` : "",
+  ].filter(Boolean);
+  const why = {
+    official: ["قريناه من موقعهم الرسمي", "ومع كذا شيّك على الشروط قبل ما تدفع."],
+    several: ["ذكره أكثر من مصدر", "بس ما شفناه في موقعهم الرسمي."],
+    single: ["مصدر واحد بس", "وما قدرنا نأكده من موقعهم الرسمي. اسأل المحل قبل ما تروح."],
+  }[t];
+  $("#offerBody").innerHTML = `
+    <div class="o-top"><span class="tile" data-cat="${esc(catOf(o))}">${CATICON(catOf(o))}</span>
+      <div><h2 id="offerTitle">${esc(titleFor(o))}</h2><p class="muted">${esc(CAT[catOf(o)]?.label || "")}</p></div>
+      <button class="icon-btn" type="button" data-close aria-label="إغلاق">${ic("x")}</button></div>
+    <p class="o-desc">${esc(o.description_ar)}</p>
+    <div class="o-price">${priceTag(o)}${s ? `<p><b>توفّر ${money(s.sar)} ريال</b><span class="muted">${s.pct}% أقل، حسب كلام المحل</span></p>`
+      : pay == null ? `<p class="muted">السعر النهائي يعتمد على اللي تشتريه</p>` : ""}</div>
+    ${canCalc ? `<div class="calc"><label for="calcIn">كم قيمة طلبك؟</label><div class="calc-row"><input type="number" id="calcIn" inputmode="decimal" min="1" placeholder="100"><output id="calcOut" for="calcIn">اكتب المبلغ وأحسب لك</output></div></div>` : ""}
+    ${o.promo_code ? `<button class="code" type="button" data-copy="${esc(o.promo_code)}" aria-label="انسخ الكود ${esc(o.promo_code)}"><span>الكود</span><b dir="ltr">${esc(o.promo_code)}</b><span class="code-a">${ic("copy")}انسخ</span></button>` : ""}
+    ${rules.length ? `<ul class="rules">${rules.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>` : ""}
+    ${act ? `<a class="btn wide" href="${esc(act.url)}" target="_blank" rel="noopener noreferrer">${esc(act.label)}</a>
+      ${act.hint || act.dest ? `<p class="hint center">${act.hint ? esc(act.hint) : `يفتح <bdi dir="ltr">${esc(act.dest)}</bdi>`}</p>` : ""}` : ""}
+    <div class="o-acts">
+      ${again ? `<button type="button" data-pick>${ic("shuffle")}غيره</button>` : ""}
+      <button type="button" data-save="${o.id}" aria-pressed="${state.saved.has(o.id)}" class="${state.saved.has(o.id) ? "on" : ""}">${ic("heart")}<span>${state.saved.has(o.id) ? "محفوظ" : "احفظ"}</span></button>
+      <button type="button" data-share="${o.id}">${ic("share")}شارك</button>
+      <button type="button" data-used="${o.id}">${ic("check")}استخدمته</button>
+      <button type="button" data-ended="${o.id}">${ic("x")}انتهى</button>
     </div>
-  </article>`;
+    <section class="why ${t}"><h3>${ic(TRUST[t][1])}${why[0]}</h3><p>${why[1]}</p>
+      <dl><div><dt>ينتهي</dt><dd>${o.ends_on ? `${esc(o.ends_on)}${endsText(o) ? ` (${endsText(o)})` : ""}` : "ما ذكروا تاريخ"}</dd></div>
+        <div><dt>آخر مرة شفناه</dt><dd>${ago(o.last_seen_at || o.first_seen_at)}</dd></div>
+        ${links.length ? `<div><dt>المصدر</dt><dd>${links.map((x) => `<a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer" dir="ltr">${esc(hostOf(x.url))}</a>`).join("، ")}</dd></div>` : ""}</dl></section>
+    ${o.restaurant_id && state.owner ? `<button class="btn ghost wide" type="button" data-fav="${o.restaurant_id}" aria-pressed="${!!o.is_favorite}">${ic("star")}${o.is_favorite ? "شيل المطعم من مفضلتي" : "نبّهني بعروض هالمطعم"}</button>` : ""}`;
+  const d = $("#offerPanel");
+  if (!d.open) { history.pushState({ offer: o.id }, "", `#offer-${o.id}`); d.showModal(); }   // the phone's back button closes it
+  else history.replaceState({ offer: o.id }, "", `#offer-${o.id}`);
+  d.scrollTop = 0;
+}
+$("#offerPanel").addEventListener("close", () => {
+  openId = null;
+  if (history.state?.offer) history.back(); else if (location.hash) history.replaceState(null, "", location.pathname + location.search);
+});
+window.addEventListener("popstate", () => { if ($("#offerPanel").open && !history.state?.offer) $("#offerPanel").close(); });
+$("#offerBody").addEventListener("input", (e) => {
+  if (e.target.id !== "calcIn") return;
+  const o = state.byId.get(openId), total = Number(e.target.value), out = $("#calcOut");
+  if (!o || !(total > 0)) { out.textContent = "اكتب المبلغ وأحسب لك"; return; }
+  const pay = payForOrder(o, total);
+  out.innerHTML = pay == null ? `أقل من الحد الأدنى (${money(o.min_order)} ريال)` : `تدفع <b>${money(pay)}</b> ريال وتوفّر ${money(total - pay)}`;
+});
+
+function toggleSaved(id) {
+  const on = !state.saved.has(id);
+  on ? state.saved.add(id) : state.saved.delete(id);
+  store.set("saved", [...state.saved]);
+  document.querySelectorAll(`[data-save="${id}"]`).forEach((b) => {
+    b.classList.toggle("on", on); b.setAttribute("aria-pressed", on);
+    const t = b.querySelector("span"); if (t) t.textContent = on ? "محفوظ" : "احفظ";
+  });
+  if (state.view === "saved") render();
+  toast(on ? "انحفظ العرض" : "انشال من المحفوظة");
+}
+async function share(id) {
+  const o = state.byId.get(id); if (!o) return;
+  const url = `${location.origin}${location.pathname}#offer-${id}`;
+  const text = `${titleFor(o)}: ${o.description_ar}${o.promo_code ? `\nالكود: ${o.promo_code}` : ""}`;
+  if (navigator.share) { try { await navigator.share({ title: titleFor(o), text, url }); } catch { /* closed the share sheet */ } return; }
+  try { await navigator.clipboard.writeText(`${text}\n${url}`); toast("نسخت العرض، الصقه وين ما تبي"); } catch { toast("ما قدرت أنسخ"); }
+}
+function markUsed(id) {
+  const o = state.byId.get(id); if (!o) return;
+  const total = Number($("#calcIn")?.value) || 0, pay = total ? payForOrder(o, total) : null;
+  const sar = pay != null ? total - pay : savingOf(o)?.sar || 0;
+  if (!sar && $("#calcIn")) { $("#calcIn").focus(); return toast("اكتب قيمة طلبك أول عشان أحسب توفيرك"); }
+  const use = { id, name: titleFor(o), sar: Math.round(sar * 100) / 100, at: new Date().toISOString() };
+  state.uses.push(use); store.set("uses", state.uses);
+  toast(sar ? `ألف عافية، وفّرت ${money(use.sar)} ريال` : "سجّلته", () => { state.uses = state.uses.filter((u) => u !== use); store.set("uses", state.uses); render(); });
+  if (state.view === "saved") render();
+}
+// "It's over": hidden on this device; when the owner says it, hidden for everyone (never deleted).
+async function markEnded(id) {
+  state.gone.add(id); store.set("gone", [...state.gone]);
+  $("#offerPanel").close(); render();
+  const owner = state.owner;
+  if (owner) { const { error } = await sb.from("offers").update({ hidden: true }).eq("id", id); if (error) toast("انخفى عندك بس، ما انحفظ للكل"); }
+  toast("شكرًا، أخفيته", async () => {
+    state.gone.delete(id); store.set("gone", [...state.gone]);
+    if (owner) await sb.from("offers").update({ hidden: false }).eq("id", id);
+    render();
+  });
+}
+// "اختر لي": one food offer with a real price, within the budget.
+function pickForMe() {
+  const pool = state.all.filter((o) => { const { pay, from } = payOf(o); return FOOD_CATS.has(catOf(o)) && pay > 0 && !from && pay <= (state.budget ?? 40) && o.id !== openId && visible(o); });
+  if (!pool.length) return toast("ما لقيت أكل بسعر واضح بهالميزانية");
+  openOffer(pool[Math.floor(Math.random() * pool.length)].id, true);
 }
 
-card.i = 0;
+// ───────────────────────── finding ─────────────────────────
 // Arabic counting: عرض واحد، عرضين، 3 عروض، 11 عرض
-function countLabel(n) {
-  if (n === 1) return '<span class="hl">عرض واحد</span>';
-  if (n === 2) return '<span class="hl">عرضين</span>';
-  return `<span class="hl">${n}</span> ${n <= 10 ? "عروض" : "عرض"}`;
-}
+const countLabel = (n) => (n === 1 ? "عرض واحد" : n === 2 ? "عرضين" : `${n} ${n % 100 >= 3 && n % 100 <= 10 ? "عروض" : "عرض"}`);
+const visible = (o) => !state.gone.has(o.id) && !isStale(o) && !((daysLeft(o) ?? 0) < 0);
 // A chain-wide offer (city unknown) runs in every city, so a city filter keeps it.
-const keep = (o) => !o.expired && (!state.city || o.city === state.city || !o.city || o.city === "unknown")
-  && (!state.onlyFav || o.is_favorite) && (!state.cat || catOf(o) === state.cat);
+function keep(o) {
+  const cards = myCards();
+  return visible(o) && (!state.city || o.city === state.city || !o.city || o.city === "unknown")
+    && (!state.onlyFav || o.is_favorite) && (!state.cat || catOf(o) === state.cat)
+    && (!state.official || trustOf(o) === "official") && (!state.noBank || !o.payment_method)
+    && (!state.priced || payOf(o).pay != null)
+    && (!o.payment_method || !cards.length || cards.includes(o.payment_method));
+}
 
 // Spelling-proof restaurant key (same idea as pipeline/textnorm.skeleton): "برجر كينج" = "برقر كنج".
 const SKEL = { "ا": "", "و": "", "ي": "", "ى": "", "ء": "", "ئ": "", "ؤ": "", "ق": "ج", "غ": "ج", "گ": "ج", "ة": "ه" };
@@ -289,185 +365,296 @@ const FOOD_WORDS = new Set(["مشاوي", "مشويات", "رز", "ارز", "د�
 const EATS = new Set(["restaurants", "cafes", "delivery", "groceries"]);
 const isFood = (q) => normAr(q).split(" ").some((w) => FOOD_WORDS.has(w)) || FOODS.some(([f]) => normAr(q).includes(normAr(f)));
 
+// Everything live is loaded once; budget, categories, filters and sorting then answer instantly, without the network.
+const COLS = "id,restaurant_id,restaurant_name,restaurant_label,city,description_ar,items,food_tags,search_text,price_before,price_after,"
+  + "discount_percent,discount_amount,max_discount,min_order,promo_code,new_users_only,app_only,channel,offer_type,starts_on,ends_on,"
+  + "first_seen_at,last_seen_at,payment_method,birthday_reward,order_url,category,sources,is_favorite,"
+  + "restaurant_app_ios,restaurant_app_android,restaurant_website";
+async function pages(query) {   // the database answers 1000 rows at a time
+  const out = [];
+  for (let i = 0; ; i += 1000) {
+    const { data, error } = await query().range(i, i + 999);
+    if (error) throw error;
+    out.push(...data);
+    if (data.length < 1000) return out;
+  }
+}
 async function loadOffers(quiet) {
-  if (quiet !== true) $("#offers").innerHTML = '<div class="skeleton" aria-hidden="true"><i></i><i></i><i></i></div>'.repeat(2);
-  const s = state.settings;
-  const args = {
-    p_budget: state.budget ?? ALL_BUDGET, p_query: state.query.replace(/ڤ/g, "ف") || null,
-    p_cards: state.owner && s.my_cards?.length ? s.my_cards : null,
-    p_lat: state.near?.lat ?? null, p_lon: state.near?.lon ?? null,
-    p_max_km: state.near && s.max_distance_km ? s.max_distance_km : null,
-  };
-  const [main, unclear] = await Promise.all([
-    sb.rpc("offers_within_budget", args),
-    sb.rpc("unclear_offers", { p_query: state.query.replace(/ڤ/g, "ف") || null }),
-  ]);
-  if (main.error) {
-    $("#offers").innerHTML = `<div class="empty">${ic("alert")}<b>ما قدرت أجيب العروض</b>${esc(main.error.message)}</div>`;
+  if (quiet !== true && !state.loaded) $("#offers").innerHTML = '<div class="skeleton" aria-hidden="true"><i></i><i></i><i></i></div>'.repeat(5);
+  try {
+    state.all = await pages(() => sb.from("offers_view").select(COLS).eq("expired", false).order("id"));
+  } catch (err) {
+    if (state.loaded) return toast("ما قدرت أحدّث العروض");
+    $("#offers").innerHTML = `<div class="empty">${ic("alert")}<b>ما قدرت أجيب العروض</b>تأكد من النت وجرّب مرة ثانية.<button class="btn" type="button" data-retry>جرّب مرة ثانية</button></div>`;
     return;
   }
-  let rows = (main.data || []).filter((r) => keep(r.offer));
-  let u = (unclear.data || []).filter(keep);
-  const hits = state.query ? restaurantHits(state.query, [...rows.map((r) => r.offer), ...u]) : null;
-  state.restaurantSearch = !!hits;
-  if (hits) {   // searching a restaurant: all its offers here, even the ones without a clear price
-    rows = [...rows.filter((r) => hits.has(r.offer.id)), ...u.filter((o) => hits.has(o.id)).map((o) => ({ offer: o }))];
-    u = u.filter((o) => !hits.has(o.id));
-  }
-  if (isFood(state.query)) {   // «بيتزا» looks like «بيت» to the fuzzy search: a dish is never a sofa
-    const q = normAr(state.query);
-    const eats = (o) => EATS.has(o.category || "restaurants") || normAr(`${o.description_ar} ${(o.items || []).join(" ")}`).includes(q);
-    rows = rows.filter((r) => eats(r.offer)); u = u.filter(eats);
-  }
-  const wc = wordCategory(state.query);   // «سينما», «افلام»: that category, not look-alike words
-  let related = [];
-  const words = exactWords(state.query);
-  if (words.length && !wc) {   // a product, film or shop by name: the ones that really name it first, look-alikes after
-    const named = (o) => { const t = skelWords(`${o.restaurant_name} ${o.restaurant_label} ${o.description_ar} ${(o.items || []).join(" ")}`); return words.every((w) => t.includes(w)); };
-    const all = [...rows, ...(state.budget == null ? u.map((o) => ({ offer: o })) : [])];
-    const exact = all.filter((r) => named(r.offer) || hits?.has(r.offer.id));
-    related = all.filter((r) => !exact.includes(r)).slice(0, 8);
-    rows = exact; if (state.budget == null) u = [];
-  }
-  if (wc) { const about = (o) => o.category === wc || normAr(`${o.restaurant_name} ${o.description_ar}`).includes(normAr(state.query)); rows = rows.filter((r) => about(r.offer)); u = u.filter(about); }
-  if (state.budget == null && (state.query || state.cat)) {   // looking for something: every deal counts (1+1, cashback…)
-    rows = [...rows, ...u.map((o) => ({ offer: o }))]; u = [];
-  }
-  if (state.near) rows.sort((a, b) => (a.distance_km ?? 1e9) - (b.distance_km ?? 1e9));
-  else if (state.budget == null) rows.sort((a, b) => new Date(b.offer.first_seen_at) - new Date(a.offer.first_seen_at));
-  if (wc) {   // «عطر», «تذاكر»: offers that say the word itself first, then the rest of its category
-    const says = (r) => normAr(`${r.offer.restaurant_name} ${r.offer.description_ar} ${(r.offer.items || []).join(" ")}`).includes(normAr(state.query));
-    rows = [...rows.filter(says), ...rows.filter((r) => !says(r))];
-  }
-  state.offers = rows;
-  $("#countTitle").innerHTML = rows.length
-    ? (state.budget != null ? `${countLabel(rows.length)} بميزانية ${money(state.budget)} ريال` : countLabel(rows.length))
-    : "العروض";
-  card.i = 0;
-  $("#offers").innerHTML = rows.length ? rows.map((r) => card(r.offer, r.max_order_value !== undefined ? r : null)).join("") : emptyHtml();
-  if (related.length) $("#offers").insertAdjacentHTML("beforeend",
-    `<h3 class="near-title">قريب من اللي تبيه</h3>${related.map((r) => card(r.offer, r.max_order_value !== undefined ? r : null)).join("")}`);
-  $("#unclearCount").textContent = u.length ? `(${u.length})` : "";
-  $("#unclear").innerHTML = u.length ? u.map((o) => card(o)).join("") : '<p class="hint">ما فيه شي هنا الحين.</p>';
-  document.querySelectorAll(".card[data-i]").forEach((el) => el.style.setProperty("--i", el.dataset.i));   // CSP: no inline style=""
-  $("#updated").textContent = `آخر تحديث ${new Date().toLocaleTimeString("ar-SA-u-nu-latn", { hour: "numeric", minute: "2-digit" })}`;
+  state.loaded = true;
+  state.byId = new Map(state.all.map((o) => [o.id, o]));
+  counts();
+  await refresh();
   focusHash();
+}
+// The typed words (fuzzy, in the database) and distances from you.
+let asked = 0;
+async function refresh() {
+  const q = state.query.replace(/ڤ/g, "ف"), me = ++asked;
+  if (!q && !state.near) { state.found = null; state.km = new Map(); render(); return; }
+  const args = { p_budget: ALL_BUDGET, p_query: q || null, p_cards: null,
+    p_lat: state.near?.lat ?? null, p_lon: state.near?.lon ?? null, p_max_km: null };
+  try {
+    const [main, unclear] = await Promise.all([
+      pages(() => sb.rpc("offers_within_budget", args).select("id:offer->id,distance_km")),
+      q ? pages(() => sb.rpc("unclear_offers", { p_query: q }).select("id")) : [],
+    ]);
+    if (me !== asked) return;                       // you typed something newer meanwhile
+    state.km = new Map(main.filter((r) => r.distance_km != null).map((r) => [r.id, r.distance_km]));
+    state.found = q ? new Set([...main, ...unclear].map((r) => r.id)) : null;
+    render();
+  } catch { if (me === asked) toast("البحث ما اشتغل، جرّب مرة ثانية"); }
+}
+const refreshSoon = debounce(refresh, 300);
+
+/** The offers for what's on screen now: {list, related, unpriced}. */
+function choose() {
+  const q = state.query, wc = wordCategory(q);
+  let list = state.all.filter((o) => keep(o) && (!state.found || state.found.has(o.id))), related = [];
+  if (state.near) {
+    const max = state.owner && state.settings.max_distance_km;
+    list = list.filter((o) => state.km.has(o.id) && (!max || state.km.get(o.id) <= max));
+  }
+  const text = (o) => normAr(`${o.restaurant_name} ${o.description_ar} ${(o.items || []).join(" ")}`);
+  let first = null;                                  // what must come before the rest, whatever the sort
+  if (q) {
+    const hits = restaurantHits(q, list);
+    if (hits) list = list.filter((o) => hits.has(o.id));
+    if (isFood(q)) list = list.filter((o) => EATS.has(catOf(o)) || text(o).includes(normAr(q)));   // «بيتزا» looks like «بيت» to the fuzzy search
+    const words = exactWords(q);
+    if (words.length && !wc) {   // a product, film or shop by name: the ones that really name it, look-alikes after
+      const named = (o) => { const t = skelWords(`${o.restaurant_name} ${o.restaurant_label} ${o.description_ar} ${(o.items || []).join(" ")}`); return words.every((w) => t.includes(w)); };
+      const exact = new Set(list.filter((o) => named(o) || hits?.has(o.id)));
+      related = list.filter((o) => !exact.has(o)); list = [...exact];
+    }
+    if (wc) { list = list.filter((o) => o.category === wc || text(o).includes(normAr(q))); first = (o) => text(o).includes(normAr(q)); }
+  }
+  if (state.view === "codes") {
+    const seen = new Set();
+    const one = (o) => { const k = `${normAr(o.restaurant_name)}|${o.promo_code}`; return o.promo_code && !seen.has(k) && seen.add(k); };
+    list = list.sort(SORTS.best).filter(one); related = [];
+  }
+  let unpriced = [];
+  if (state.budget != null) {
+    const fits = (o) => { const { pay } = payOf(o); return pay != null && pay <= state.budget; };
+    unpriced = list.filter((o) => payOf(o).pay == null);
+    list = list.filter(fits); related = related.filter(fits);
+  }
+  const by = state.near && state.sort === "best" ? (a, b) => state.km.get(a.id) - state.km.get(b.id) : SORTS[state.sort] || SORTS.best;
+  const sort = (x) => x.sort((a, b) => (first ? first(b) - first(a) : 0) || by(a, b));
+  return { list: sort(list), related: sort(related).slice(0, 8), unpriced: sort(unpriced) };
+}
+
+const filterCount = () => [state.city, state.near, state.onlyFav, state.official, state.noBank, state.priced].filter(Boolean).length;
+const isHome = () => state.view === "home" && !state.query && !state.cat && state.budget == null && !filterCount() && state.sort === "best";
+
+// Home rails: at most one offer per shop, and a rail with fewer than 3 offers isn't worth a heading.
+const RAILS = [
+  ["أكل بأقل من 25 ريال", (o) => { const { pay, from } = payOf(o); return FOOD_CATS.has(catOf(o)) && pay > 0 && pay <= 25 && !from; }, SORTS.best, () => { setCat("restaurants"); setBudget(25); }],
+  ["ينتهي قريب", (o) => { const d = daysLeft(o); return d != null && d >= 0 && d <= 3; }, (a, b) => daysLeft(a) - daysLeft(b) || SORTS.best(a, b), () => setSort("ending")],
+  ["أكبر توفير", (o) => { const s = savingOf(o); return s && s.pct >= 30 && s.sar >= 10; }, (a, b) => savingOf(b).pct - savingOf(a).pct, () => setSort("saving")],
+  ["من المواقع الرسمية", (o) => trustOf(o) === "official", SORTS.best, () => { state.official = true; syncFilters(); }],
+];
+function rails() {
+  const pool = state.all.filter(keep);
+  return RAILS.map(([title, test, by], i) => {
+    const list = foldShops(pool.filter(test).sort(by), 1).slice(0, 8);
+    return list.length < 3 ? "" : `<section class="rail"><div class="rail-head"><h2>${title}</h2><button type="button" class="link" data-rail="${i}">الكل</button></div>
+      <div class="rail-row">${list.map(({ o }) => `<article class="mini">
+        <div class="mini-top">${priceTag(o)}${heart(o)}</div>
+        <h3><button class="hit" type="button" data-open="${o.id}">${esc(titleFor(o))}</button></h3>
+        <p class="desc">${esc(o.description_ar)}</p>
+        <div class="notes">${endsText(o) ? `<span class="soon">${ic("clock")}${endsText(o)}</span>` : trustBadge(o)}</div></article>`).join("")}</div></section>`;
+  }).join("");
+}
+
+function render() {
+  if (!state.loaded) return;
+  document.body.dataset.view = state.view;
+  document.querySelectorAll("[data-tab]").forEach((b) => (b.dataset.tab === state.view ? b.setAttribute("aria-current", "page") : b.removeAttribute("aria-current")));
+  if (state.view === "saved") return renderSaved();
+  const { list, related, unpriced } = choose();
+  state.offers = list;
+  const home = isHome();
+  $("#rails").innerHTML = home ? rails() : "";
+  $("#countTitle").textContent = !list.length ? (state.view === "codes" ? "الأكواد" : "العروض")
+    : home ? `كل العروض (${list.length})` : state.view === "codes" ? `${list.length} كود خصم`
+      : state.budget != null ? `${countLabel(list.length)} بـ${money(state.budget)} ريال أو أقل` : countLabel(list.length);
+  const folded = state.view === "codes" ? list.map((o) => ({ o })) : foldShops(list, state.query ? 6 : 2);
+  const draw = state.view === "codes" ? ({ o }) => codeRow(o) : ({ o, more }) => card(o, more);
+  $("#offers").innerHTML = folded.length ? folded.slice(0, state.shown).map(draw).join("") : emptyHtml();
+  $("#moreBtn").hidden = folded.length <= state.shown;
+  $("#related").innerHTML = related.length ? `<h2>قريب من اللي تبيه</h2><div class="offers">${related.map((o) => card(o)).join("")}</div>` : "";
+  $("#unpricedBox").hidden = !unpriced.length;
+  $("#unpricedCount").textContent = `(${unpriced.length})`;
+  $("#unpriced").innerHTML = foldShops(unpriced, 1).slice(0, 30).map(({ o, more }) => card(o, more)).join("");
+  showSeek();
+}
+const codeRow = (o) => `<article class="card coderow" id="card-${o.id}">
+    <span class="tile" data-cat="${esc(catOf(o))}">${CATICON(catOf(o))}</span>
+    <div class="body"><h3><button class="hit" type="button" data-open="${o.id}">${esc(titleFor(o))}</button></h3>
+      <p class="desc">${esc(o.description_ar)}</p></div>
+    <button class="code" type="button" data-copy="${esc(o.promo_code)}" aria-label="انسخ كود ${esc(titleFor(o))}: ${esc(o.promo_code)}"><b dir="ltr">${esc(o.promo_code)}</b>${ic("copy")}</button>
+  </article>`;
+function renderSaved() {
+  const list = [...state.saved].reverse().map((id) => state.byId.get(id)).filter((o) => o && !state.gone.has(o.id));
+  const over = state.saved.size - list.length;
+  const month = new Date().toISOString().slice(0, 7);
+  const sum = (u) => u.reduce((n, x) => n + x.sar, 0);
+  $("#rails").innerHTML = `<section class="sum"><div><b>${money(sum(state.uses.filter((u) => u.at.startsWith(month))))}</b><span>ريال وفّرتها هالشهر</span></div>
+    <p class="muted">${state.uses.length ? `استخدمت ${countLabel(state.uses.length)}، ومجموع توفيرك ${money(sum(state.uses))} ريال.` : "إذا استخدمت عرض، افتحه واضغط «استخدمته» وأحسب لك كم وفّرت."}</p></section>`;
+  $("#countTitle").textContent = list.length ? `المحفوظة (${list.length})` : "المحفوظة";
+  $("#offers").innerHTML = list.length ? list.map((o) => card(o)).join("")
+    : `<div class="empty">${ic("heart")}<b>ما حفظت شي للحين</b>اضغط القلب على أي عرض وتلقاه هنا.</div>`;
+  if (over > 0) $("#offers").insertAdjacentHTML("beforeend", `<p class="hint">${countLabel(over)} من المحفوظة انتهى. <button class="link" type="button" data-clean>شيلها</button></p>`);
+  $("#related").innerHTML = ""; $("#moreBtn").hidden = $("#unpricedBox").hidden = $("#seekBar").hidden = true;
 }
 
 function emptyHtml() {
-  const box = (title, body) => `<div class="empty">${ic("receipt")}<b>${title}</b>${body}</div>`;
-  if (state.pulling) return `<div class="empty searching">${ic("refresh")}<b>${state.query ? `أدوّر على "${esc(state.query)}" الحين…` : "أدوّر لك الحين…"}</b>أول ما أخلص تطلع النتايج هنا. ممكن ياخذ دقيقتين.</div>`;
-  const hasB = state.budget != null;
-  if (state.query) return box(
-    hasB ? `ما لقيت "${esc(state.query)}" بهالميزانية` : `ما لقيت "${esc(state.query)}" الحين`,
-    (hasB ? "جرّب ترفع الميزانية أو تشيل الفلتر." : "مو موجود عندنا للحين، بس أقدر أدوّره لك في النت.")
-    + (seekWord() ? `<button class="btn primary" type="button" data-seek>${ic("search")}دوّر على «${esc(seekWord())}» في النت</button>` : ""));
-  if (state.onlyFav) return box("ما فيه عروض من مفضلتك الحين", "أول ما ينزل عرض يوصلك تنبيه.");
-  if (state.cat) return box(`ما فيه عروض في ${CAT[state.cat].label} الحين`,
-    hasB ? "جرّب ترفع الميزانية، أو اضغط «دوّر الحين» وأدوّر لك فيها." : "اضغط «دوّر الحين» وأدوّر لك فيها الحين.");
-  return box(
-    hasB ? "ما فيه عروض بهالميزانية الحين" : "ما فيه عروض الحين",
-    hasB ? "الأداة تدوّر كل ربع ساعة. ارفع الميزانية أو ارجع بعدين." : "الأداة تدوّر كل ربع ساعة. ارجع بعدين.");
+  const box = (title, body) => `<div class="empty">${ic("search")}<b>${title}</b>${body}</div>`;
+  if (state.pulling) return `<div class="empty searching">${ic("refresh")}<b>${state.query ? `أدوّر على «${esc(state.query)}» الحين…` : "أدوّر لك الحين…"}</b>أول ما ألقى شي يطلع هنا. ممكن ياخذ دقيقتين.</div>`;
+  const clear = filterCount() || state.budget != null ? '<button class="btn ghost" type="button" data-clear>شيل الفلاتر والميزانية</button>' : "";
+  if (state.query) return box(state.budget != null ? `ما لقيت «${esc(state.query)}» بـ${money(state.budget)} ريال` : `ما لقيت «${esc(state.query)}»`,
+    (seekWord() ? `أقدر أدوّره لك في النت.<button class="btn" type="button" data-seek>${ic("search")}دوّر على «${esc(seekWord())}» في النت</button>` : "جرّب كلمة ثانية.") + clear);
+  if (state.onlyFav) return box("ما فيه عروض من مفضلتك الحين", `أول ما ينزل عرض يوصلك تنبيه.${clear}`);
+  if (state.budget != null) return box(`ما فيه سعر واضح بـ${money(state.budget)} ريال أو أقل`, `ارفع الميزانية شوي.${clear}`);
+  return box("ما فيه عروض هنا الحين", clear || "الأداة تدوّر كل ساعة. ارجع بعدين.");
 }
 
 function focusHash() {
   const m = location.hash.match(/^#offer-(\d+)$/);
-  const el = m && document.getElementById(`offer-${m[1]}`);
-  if (el) { el.scrollIntoView({ behavior: "smooth", block: "center" }); el.classList.add("flash"); }
+  if (!m || openId === Number(m[1])) return;
+  if (state.byId.has(Number(m[1]))) { history.replaceState(null, "", location.pathname + location.search); openOffer(Number(m[1])); }
+  else if (state.loaded) { history.replaceState(null, "", location.pathname + location.search); toast("هالعرض انتهى أو انشال"); }
 }
 
 // ───────────────────────── controls ─────────────────────────
-function setBudget(v, reload = true) {
-  const r = $("#budgetRange");
-  if (v === null || v === "" || Number(v) <= 0 || Number.isNaN(Number(v))) {
-    state.budget = null;
-    $("#budget").value = "";
-    $("#budgetUnit").hidden = true;
-    $("#budgetClear").hidden = true;
-    $("#budgetHint").textContent = "كل العروض ظاهرة — حرّك الشريط أو اكتب مبلغ إذا تبي تحدد ميزانية";
-    r.value = 0; r.style.setProperty("--p", "0%");
-    if (reload) reloadSoon();
-    return;
-  }
-  v = Math.max(1, Math.min(100000, Math.round(Number(v))));
+const changed = () => { state.shown = 20; render(); };
+const BUDGETS = [["", "الكل"], [10, "10"], [25, "25"], [50, "50"], [100, "100"], [200, "200"]];
+$("#budgets").innerHTML = BUDGETS.map(([v, l]) => `<button type="button" data-budget="${v}">${l}</button>`).join("");
+function setBudget(v) {
+  v = v === null || v === "" || !(Number(v) > 0) ? null : Math.min(ALL_BUDGET, Math.round(Number(v) * 100) / 100);
   state.budget = v;
-  $("#budget").value = v;
-  $("#budgetUnit").hidden = false;
-  $("#budgetClear").hidden = false;
-  $("#budgetHint").textContent = "المبلغ اللي يطلع من جيبك بعد الخصم";
-  r.value = Math.min(v, 150);
-  r.style.setProperty("--p", `${((r.value - r.min) / (r.max - r.min)) * 100}%`);
-  if (reload) reloadSoon();
+  const preset = BUDGETS.some(([b]) => b === v) || v == null;
+  $("#budget").value = preset ? "" : v;
+  $("#budget").parentElement.classList.toggle("on", !preset);
+  document.querySelectorAll("[data-budget]").forEach((b) => { const on = preset && b.dataset.budget === String(v ?? ""); b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); });
+  changed();
 }
-const reloadSoon = debounce(loadOffers, 350);
-$("#budgetRange").addEventListener("input", (e) => {
-  const v = Number(e.target.value);
-  setBudget(v > 0 ? v : null);
-});
-$("#budget").addEventListener("change", (e) => setBudget(e.target.value === "" ? null : e.target.value));
-$("#budgetClear").addEventListener("click", () => { setBudget(null, false); loadOffers(); });
+$("#budgets").addEventListener("click", (e) => { const b = e.target.closest("[data-budget]"); if (b) setBudget(b.dataset.budget); });
+$("#budget").addEventListener("input", debounce((e) => { const typed = $("#budget").value; setBudget(typed); if (typed && document.activeElement === $("#budget")) $("#budget").value = typed; }, 350));
+$("#pickBtn").addEventListener("click", pickForMe);
 
-// Categories: الكل, مطاعم, سينما… The food chips only make sense for food.
-$("#cats").innerHTML = [["", "الكل", "✨"], ...CATS.filter(([id]) => id !== "other")]
-  .map(([id, label, emoji]) => `<button class="chip cat ${id ? "" : "on"}" data-cat="${id}" aria-pressed="${!id}"><span aria-hidden="true">${emoji}</span>${label}</button>`).join("");
-$("#cats").addEventListener("click", (e) => {
-  const b = e.target.closest("[data-cat]"); if (!b) return;
-  setCat(b.dataset.cat);
-  loadOffers();
-});
+$("#cats").innerHTML = [["", "الكل"], ...CATS]
+  .map(([id, label]) => `<button type="button" class="cat" data-cat="${id}" aria-pressed="${!id}"><span class="tile" data-cat="${id}">${ic(id ? `c-${id}` : "grid")}</span><span>${SHORT[id] || label}</span></button>`).join("");
+function counts() {   // a category with nothing in it now isn't offered
+  const n = {}; for (const o of state.all) if (visible(o)) n[catOf(o)] = (n[catOf(o)] || 0) + 1;
+  document.querySelectorAll("#cats .cat").forEach((b) => { if (b.dataset.cat) b.hidden = !n[b.dataset.cat]; });
+}
+$("#cats").addEventListener("click", (e) => { const b = e.target.closest(".cat"); if (b) { setCat(b.dataset.cat); changed(); } });
 function setCat(id) {
   state.cat = id;
-  document.querySelectorAll("#cats .chip").forEach((c) => { const on = c.dataset.cat === id; c.classList.toggle("on", on); c.setAttribute("aria-pressed", on); });
-  const food = !id || FOOD_CATS.has(id);
+  document.querySelectorAll("#cats .cat").forEach((c) => c.setAttribute("aria-pressed", c.dataset.cat === id));
+  const food = FOOD_CATS.has(id);
   $("#chips").hidden = !food;
-  if (!food && FOODS.some(([w]) => w === state.query)) { $("#query").value = ""; state.query = ""; document.querySelectorAll("#chips .chip").forEach((c) => c.classList.remove("on")); }
-  $("#query").placeholder = id ? `دوّر في ${CAT[id].label}…` : "وش تدوّر عليه؟ بيتزا، أفلام، ايفون، سوبرماركت…";
+  if (!food && FOODS.some(([w]) => w === state.query)) setQuery("");
+  $("#query").placeholder = id ? `دوّر في ${CAT[id].label}` : "مطعم، منتج، فيلم، محل…";
 }
-
-$("#chips").innerHTML = FOODS.map(([w]) => `<button class="chip" data-food="${w}">${w}</button>`).join("");
+function setQuery(text) {
+  $("#query").value = text; state.query = text; state.shown = 20;
+  document.querySelectorAll("#chips .chip").forEach((c) => { const on = c.dataset.food === text; c.classList.toggle("on", on); c.setAttribute("aria-pressed", on); });
+}
+$("#chips").innerHTML = FOODS.map(([w]) => `<button type="button" class="chip" data-food="${w}" aria-pressed="false">${w}</button>`).join("");
 $("#chips").addEventListener("click", (e) => {
   const b = e.target.closest("[data-food]"); if (!b) return;
-  const on = !b.classList.contains("on");
-  document.querySelectorAll("#chips .chip").forEach((c) => c.classList.remove("on"));
-  b.classList.toggle("on", on);
-  $("#query").value = on ? b.dataset.food : "";
-  state.query = $("#query").value; loadOffers();
+  setQuery(state.query === b.dataset.food ? "" : b.dataset.food); refresh();
 });
 $("#query").addEventListener("input", (e) => {
-  state.query = e.target.value.trim();
-  document.querySelectorAll(".chip").forEach((c) => c.classList.toggle("on", c.dataset.food === state.query));
-  reloadSoon();
+  const v = e.target.value; setQuery(v.trim()); e.target.value = v;
+  if (state.view === "saved") state.view = "home";
+  refreshSoon();
 });
-document.querySelector(".seg").addEventListener("click", (e) => {
-  const b = e.target.closest("[data-city]"); if (!b) return;
-  document.querySelectorAll(".seg button").forEach((x) => x.classList.toggle("on", x === b));
-  state.city = b.dataset.city; loadOffers();
+function setSort(v) { state.sort = v; $("#sort").value = v; }
+$("#sort").addEventListener("change", (e) => { state.sort = e.target.value; changed(); });
+$("#moreBtn").addEventListener("click", () => { state.shown += 20; render(); });
+
+// Filters sheet
+function syncFilters() {
+  document.querySelectorAll("#filterPanel [data-city]").forEach((x) => { const on = x.dataset.city === state.city; x.classList.toggle("on", on); x.setAttribute("aria-pressed", on); });
+  for (const [id, key] of [["#fOfficial", "official"], ["#fPriced", "priced"], ["#fNoBank", "noBank"], ["#fNear", "near"], ["#fFav", "onlyFav"]]) $(id).checked = !!state[key];
+  $("#fFavRow").hidden = !state.owner;
+  const cards = new Set(myCards());
+  $("#fCards").innerHTML = Object.entries(CARDS).map(([k, v]) => `<button type="button" class="chip ${cards.has(k) ? "on" : ""}" data-mycard="${k}" aria-pressed="${cards.has(k)}">${v}</button>`).join("");
+  const n = filterCount(); $("#filterCount").hidden = !n; $("#filterCount").textContent = n;
+}
+$("#btnFilter").addEventListener("click", () => { syncFilters(); openSheet("#filterPanel"); });
+$("#filterPanel").addEventListener("click", async (e) => {
+  const c = e.target.closest("[data-city]");
+  if (c) { state.city = c.dataset.city; store.set("city", state.city); syncFilters(); changed(); }
+  const k = e.target.closest("[data-mycard]");
+  if (k) {
+    const cards = new Set(myCards()); cards.has(k.dataset.mycard) ? cards.delete(k.dataset.mycard) : cards.add(k.dataset.mycard);
+    if (state.owner) {
+      state.settings.my_cards = [...cards];
+      const { error } = await sb.from("settings").upsert([{ key: "my_cards", value: [...cards] }], { onConflict: "key" });
+      if (error) toast("ما انحفظت بطاقاتك");
+    } else store.set("cards", [...cards]);
+    syncFilters(); changed();
+  }
 });
-$("#btnOnlyFav").addEventListener("click", (e) => {
-  state.onlyFav = !state.onlyFav; e.currentTarget.setAttribute("aria-pressed", state.onlyFav); loadOffers();
+for (const [id, key] of [["#fOfficial", "official"], ["#fPriced", "priced"], ["#fNoBank", "noBank"], ["#fFav", "onlyFav"]]) {
+  $(id).addEventListener("change", (e) => { state[key] = e.target.checked; syncFilters(); changed(); });
+}
+$("#fNear").addEventListener("change", async (e) => {
+  if (!e.target.checked) state.near = null;
+  else {
+    toast("أحدد موقعك…");
+    state.near = await whereAmI();
+    if (!state.near) toast("ما قدرت أحدد موقعك. اسمح للموقع من إعدادات المتصفح");
+  }
+  syncFilters(); refresh();
 });
-$("#btnNear").addEventListener("click", (e) => {
-  const btn = e.currentTarget;
-  if (state.near) { state.near = null; btn.setAttribute("aria-pressed", false); loadOffers(); return; }
-  if (!navigator.geolocation) return toast("جهازك ما يدعم تحديد الموقع");
-  const label = btn.querySelector("span");
-  label.textContent = "أحدد موقعك…";
-  navigator.geolocation.getCurrentPosition(
-    (p) => { state.near = { lat: p.coords.latitude, lon: p.coords.longitude }; label.textContent = "قريب مني";
-             btn.setAttribute("aria-pressed", true); loadOffers(); },
-    () => { label.textContent = "قريب مني"; toast("ما قدرت أحدد موقعك. اسمح للموقع من إعدادات المتصفح"); },
-    { enableHighAccuracy: false, timeout: 10000, maximumAge: 600000 });
+function clearFilters() {
+  Object.assign(state, { city: "", near: null, onlyFav: false, official: false, noBank: false, priced: false });
+  store.set("city", ""); setSort("best"); syncFilters(); setBudget(null); refresh();
+}
+$("#fClear").addEventListener("click", clearFilters);
+
+function goTo(view) {
+  state.view = view; state.shown = 20; render();
+  scrollTo({ top: 0 });
+}
+document.querySelector(".tabs").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-tab]"); if (!b) return;
+  if (b.dataset.tab === "home" && state.view === "home") { setCat(""); setQuery(""); clearFilters(); scrollTo({ top: 0, behavior: "smooth" }); return; }
+  goTo(b.dataset.tab);
 });
 
 document.addEventListener("click", async (e) => {
-  const copy = e.target.closest("[data-copy]");
-  if (copy) {
-    try { await navigator.clipboard.writeText(copy.dataset.copy); toast("نسخت الكود ✓"); }
-    catch { toast(`ما قدرت أنسخ، الكود: ${copy.dataset.copy}`); }
-    return;
-  }
-  const fav = e.target.closest("[data-fav]");
-  if (fav) toggleFavorite(Number(fav.dataset.fav), fav.getAttribute("aria-pressed") !== "true");
+  const at = (s) => e.target.closest(s);
+  let b;
+  if ((b = at("[data-copy]"))) {
+    try { await navigator.clipboard.writeText(b.dataset.copy); toast("نسخت الكود"); }
+    catch { toast(`ما قدرت أنسخ، الكود: ${b.dataset.copy}`); }
+  } else if ((b = at("[data-save]"))) toggleSaved(Number(b.dataset.save));
+  else if ((b = at("[data-share]"))) share(Number(b.dataset.share));
+  else if ((b = at("[data-used]"))) markUsed(Number(b.dataset.used));
+  else if ((b = at("[data-ended]"))) markEnded(Number(b.dataset.ended));
+  else if (at("[data-pick]")) pickForMe();
+  else if ((b = at("[data-shop]"))) { setCat(""); setQuery(b.dataset.shop); state.view = "home"; scrollTo({ top: 0 }); refresh(); }
+  else if ((b = at("[data-rail]"))) { RAILS[b.dataset.rail][3](); changed(); scrollTo({ top: 0 }); }
+  else if (at("[data-clear]")) clearFilters();
+  else if (at("[data-retry]")) loadOffers();
+  else if (at("[data-clean]")) { state.saved = new Set([...state.saved].filter((id) => state.byId.has(id) && !state.gone.has(id))); store.set("saved", [...state.saved]); render(); }
+  else if ((b = at("[data-fav]"))) toggleFavorite(Number(b.dataset.fav), b.getAttribute("aria-pressed") !== "true");
+  else if ((b = at("[data-open]"))) openOffer(Number(b.dataset.open));
 });
 
 // ───────────────────────── favorites ─────────────────────────
@@ -478,7 +665,8 @@ async function toggleFavorite(id, on) {
   if (error) return toast("ما انحفظ: " + error.message);
   if (restaurants) { const r = restaurants.find((x) => x.id === id); if (r) r.favorite = on; renderFavs(); }
   toast(on ? "انضاف للمفضلة" : "انشال من المفضلة");
-  loadOffers();
+  await loadOffers(true);
+  if (openId) openOffer(openId);
 }
 async function openFavs() {
   openSheet("#favPanel");
@@ -509,7 +697,7 @@ function renderFavs() {
     }).join("") +
     (list.length > 80 ? `<p class="hint">اكتب اسم المطعم عشان تشوف الباقي (${list.length - 80})</p>` : "");
 }
-$("#btnFavs").addEventListener("click", openFavs);
+$("#btnFavs").addEventListener("click", () => { $("#menuPanel").close(); state.owner ? openFavs() : (toast("سجّل دخول عشان تتابع مطاعمك"), openMenu()); });
 $("#favSearch").addEventListener("input", debounce(renderFavs, 150));
 
 // ───────────────────────── notifications ─────────────────────────
@@ -529,7 +717,7 @@ async function loadNotifs() {
     : `<div class="empty">${ic("bell")}<b>ما فيه تنبيهات للحين</b>أول ما يطلع عرض يهمك بيوصلك هنا وعلى جوالك.</div>`;
 }
 $("#btnBell").addEventListener("click", () => { openSheet("#bellPanel"); loadNotifs(); renderPushBox(); });
-$("#notifs").addEventListener("click", (e) => { if (e.target.closest("[data-goto]")) { $("#bellPanel").close(); setTimeout(focusHash, 50); } });
+$("#notifs").addEventListener("click", (e) => { if (e.target.closest("[data-goto]")) { $("#bellPanel").close(); setTimeout(focusHash, 80); } });
 $("#markRead").addEventListener("click", async () => {
   if (!state.owner) return;
   await sb.from("notifications").update({ read_at: new Date().toISOString() }).is("read_at", null);
@@ -706,7 +894,7 @@ async function saveSettings() {
   const { error } = await sb.from("settings").upsert(rows, { onConflict: "key" });
   if (error) return toast("ما انحفظ: " + error.message);
   Object.assign(state.settings, values);
-  toast("انحفظت الإعدادات ✓"); $("#menuPanel").close(); loadOffers();
+  toast("انحفظت الإعدادات ✓"); $("#menuPanel").close(); syncFilters(); render();
 }
 async function logout() { await sb.auth.signOut(); state.owner = false; $("#menuPanel").close(); loadNotifs(); toast("سجّلت خروج"); }
 
@@ -721,7 +909,7 @@ async function loadSettings() {
 // ───────────────────────── status ─────────────────────────
 const COLLECTOR_AR = { rss: "أخبار قوقل وبينق", search: "بحث المواقع", telegram: "تيليقرام (حساب)",
   telegram_web: "قنوات تيليقرام العامة", coupons: "مواقع الكوبونات",
-  process: "قراءة العروض (Gemini)", alerts: "التنبيهات", apify: "انستقرام وتيك توك وإكس", snapchat: "سناب" };
+  live_search: "صفحات العروض المجمّعة", chain_sites: "مواقع المطاعم الرسمية", link_check: "فحص الروابط اليومي", process: "قراءة العروض (Gemini)", alerts: "التنبيهات", apify: "انستقرام وتيك توك وإكس", snapchat: "سناب" };
 async function loadStatus() {
   const [st, usage] = await Promise.all([
     sb.from("collector_status").select("*"),
@@ -742,7 +930,7 @@ const refreshBtn = $("#refreshBtn"), refreshStatus = $("#refreshStatus");
 function setPulling(on) {
   if (state.pulling === on) return;
   state.pulling = on;
-  if (!state.offers.length && !$("#offers .skeleton")) $("#offers").innerHTML = emptyHtml();
+  if (state.loaded && state.view !== "saved" && !state.offers.length) $("#offers").innerHTML = emptyHtml();
 }
 function showRefresh(s) {
   setPulling(!!s.running);
@@ -783,7 +971,7 @@ async function watchRefresh() {
 }
 function updatePullUI() {
   const show = pullReady;   // always visible; on Vercel pressing it asks you to sign in (the server checks the owner)
-  canPull = show; refreshBtn.hidden = !show; $("#shotBtn").hidden = !(show && LOCAL);
+  canPull = show; refreshBtn.disabled = !show || state.pulling; $("#shotBtn").hidden = !(show && LOCAL);
   showSeek();
 }
 // The button opens "what and where"; the choices become the page's filters AND the pull's focus.
@@ -834,7 +1022,7 @@ function shrink(file) {            // phone screenshots are big: send a JPEG at 
   });
 }
 function shotSay(msg) { const s = $("#shotStatus"); s.hidden = !msg; s.textContent = msg || ""; }
-$("#shotBtn").addEventListener("click", () => openSheet("#shotPanel"));
+$("#shotBtn").addEventListener("click", () => { $("#menuPanel").close(); openSheet("#shotPanel"); });
 $("#shotFile").addEventListener("change", async (e) => {
   const f = e.target.files[0]; if (!f) return;
   shotSay("");
@@ -871,11 +1059,9 @@ const whereAmI = () => new Promise((ok) => {
 const cityOf = (pos) => (pos && pos.lat > 27 ? "tabuk" : "riyadh");   // Tabuk is far north of Riyadh
 
 function applyFilters(city, near, text) {
-  state.city = city; state.near = near;
-  document.querySelectorAll(".seg [data-city]").forEach((x) => x.classList.toggle("on", x.dataset.city === city));
-  $("#btnNear").setAttribute("aria-pressed", !!near);
-  $("#query").value = text; state.query = text;
-  document.querySelectorAll("#chips .chip").forEach((c) => c.classList.toggle("on", c.dataset.food === text));
+  state.city = city; state.near = near; state.view = "home";
+  if (text) setCat("");
+  setQuery(text); syncFilters();
 }
 
 $("#pullGo").addEventListener("click", async () => {
@@ -891,7 +1077,7 @@ $("#pullGo").addEventListener("click", async () => {
   $("#pullPanel").close();
   state.pulling = true;
   applyFilters(city, near, restaurant || pull.food);
-  loadOffers();
+  refresh();
   startPull({ city, food: pull.food, restaurant, ...(near ? { ...near, radius_km: pull.radius } : {}) });
 });
 async function startPull(body) {
@@ -924,7 +1110,7 @@ function seekWord() {
 }
 function showSeek() {
   const q = seekWord();
-  $("#seekBar").hidden = !q || refreshBtn.disabled;
+  $("#seekBar").hidden = !q || state.pulling || !state.offers.length || state.view === "saved";
   if (q) $("#seekWhat").textContent = q;
 }
 function seek() {
@@ -938,7 +1124,7 @@ const sought = () => { try { const s = JSON.parse(localStorage.getItem(SOUGHT));
 function remember(q) { try { localStorage.setItem(SOUGHT, JSON.stringify({ day: today(), words: [...sought(), normAr(q)].slice(-30) })); } catch { /* private mode */ } }
 const autoSeek = debounce(async () => {
   const q = seekWord();
-  if (!q || state.pulling || refreshBtn.disabled || state.offers.length || state.budget != null || state.city || state.near
+  if (!q || state.pulling || refreshBtn.disabled || state.offers.length || state.budget != null || state.city || state.near || filterCount()
       || !$("#offers .empty") || sought().includes(normAr(q))) return;
   if (!LOCAL && !(await sb.auth.getSession()).data.session) return;   // visitors: only the button, which asks to sign in
   if (q === seekWord()) seek();
@@ -962,16 +1148,15 @@ $("#query").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.prev
 // ───────────────────────── start ─────────────────────────
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
 sb.auth.onAuthStateChange(async (event) => {
-  if (event === "SIGNED_IN" || event === "SIGNED_OUT") { await loadSettings(); loadOffers(); loadNotifs(); }
+  if (event === "SIGNED_IN" || event === "SIGNED_OUT") { await loadSettings(); syncFilters(); loadOffers(true); loadNotifs(); }
 });
 window.addEventListener("hashchange", focusHash);
 document.addEventListener("visibilitychange", () => { if (!document.hidden && state.owner) { loadNotifs(); } });
 setInterval(() => !document.hidden && state.owner && loadNotifs(), 60000);
 
 (async () => {
-  localStorage.removeItem("budget");
-  await loadSettings();
-  setBudget(null, false);
-  await loadOffers();
+  setBudget(null); setCat(""); syncFilters();
+  await Promise.all([loadSettings(), loadOffers()]);
+  syncFilters(); render();
   loadNotifs();
 })();
